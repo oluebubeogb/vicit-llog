@@ -1,4 +1,5 @@
 'use client';
+import { inviteHostName } from '@/lib/inviteHost';
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -219,7 +220,7 @@ export default function PublicUserPage() {
             <Fields>
               <Field label="Visit">{guest.invite?.purpose}</Field>
               <Field label="Category">{guest.invite?.category && <StatusPill status={guest.invite.category} />}</Field>
-              <Field label="Host">{guest.invite?.host?.fullName}</Field>
+              <Field label="Host">{inviteHostName(guest.invite) || "—"}</Field>
               <Field label="Arrived by">{guest.entryMode && (MODE_LABEL[guest.entryMode] || guest.entryMode)}</Field>
               <Field label="Decline reason">{guest.deniedReason && <span className="text-rose-700">{guest.deniedReason}</span>}</Field>
             </Fields>

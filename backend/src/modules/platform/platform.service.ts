@@ -1,3 +1,5 @@
+import { isSingleAgency, singleAgencyCode } from '../../common/utils/single-agency';
+import { loadFeatures } from '../../common/features';
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
@@ -107,6 +109,7 @@ export class PlatformService {
   async agencies(actor: any) {
     this.assertPermission(actor, 'agencies.view');
     const organisations = await this.prisma.organisation.findMany({
+      ...(isSingleAgency() ? { where: { code: singleAgencyCode() as string } } : {}),
       include: { _count: { select: { users: true, invites: true, locations: true } }, users: { where: { role: { in: [Role.ADMIN, Role.STAFF, Role.GATE] } }, select: { id: true, fullName: true, email: true, phone: true, role: true, portfolio: true, customFields: true, isActive: true }, orderBy: [{ role: 'asc' }, { fullName: 'asc' }] } },
       orderBy: { createdAt: 'desc' },
     });
@@ -123,6 +126,7 @@ export class PlatformService {
   }
 
   async createAgency(actor: any, input: any) {
+    if (isSingleAgency()) throw new ForbiddenException('This is a single-agency install — new agencies are not available');
     this.assertPermission(actor, 'agencies.create');
     const name = String(input.name || '').trim();
     const fullName = String(input.adminName || '').trim();
@@ -145,7 +149,7 @@ export class PlatformService {
     });
     const mailResult = await this.mail.sendWelcome(email, fullName, initialPassword, undefined, agency.org.id);
     await this.audit.log({ action: 'AGENCY_CREATED', entity: 'Organisation', entityId: agency.org.id, userId: actor.id, details: { name, code, adminId: agency.admin.id } });
-    return { agency: agency.org, admin: { id: agency.admin.id, email, fullName, phone, role: agency.admin.role, mustChangePassword: true }, emailSent: !!mailResult?.ok, ...(showTempInAdmin() ? { initialPassword } : {}) };
+    return { agency: agency.org, admin: { id: agency.admin.id, email, fullName, phone, role: agency.admin.role, mustChangePassword: true }, emailSent: !!mailResult?.ok, ...(showTempInAdmin() || !mailResult?.ok ? { initialPassword } : {}) };
   }
 
 
@@ -211,6 +215,8 @@ export class PlatformService {
   }
 
   async createGlobalAdmin(actor: any, input: any) {
+    if (!(await loadFeatures(this.prisma)).globalRoles) throw new ForbiddenException('Super Admin II accounts are switched off (Branding & settings → Features)');
+    if (isSingleAgency()) throw new ForbiddenException('Super Admin II is not used in a single-agency install');
     if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException('Only the Super Admin can appoint Super Admin II accounts');
     const fullName = String(input.fullName || '').trim();
     const email = String(input.email || '').trim().toLowerCase();
@@ -273,7 +279,7 @@ export class PlatformService {
     // Same welcome / credentials email as a single enrolment — bulk rows use this exact path.
     const mailResult = await this.mail.sendWelcome(email, fullName, initialPassword, undefined, agencyId);
     await this.audit.log({ action: 'AGENCY_USER_CREATED', entity: 'User', entityId: user.id, userId: actor.id, details: { role, agencyId, assignedGateIds: gateIds, bulk: !!opts?.bulk, welcomeEmailSent: !!mailResult?.ok } });
-    return { user: { id: user.id, email, fullName, role: user.role, organisationId: agencyId, mustChangePassword: true }, emailSent: !!mailResult?.ok, mailError: mailResult?.ok ? undefined : (mailResult as any)?.error || 'Email not sent', ...(showTempInAdmin() ? { initialPassword } : {}) };
+    return { user: { id: user.id, email, fullName, role: user.role, organisationId: agencyId, mustChangePassword: true }, emailSent: !!mailResult?.ok, mailError: mailResult?.ok ? undefined : (mailResult as any)?.error || 'Email not sent', ...(showTempInAdmin() || !mailResult?.ok ? { initialPassword } : {}) };
   }
 
   async bulkCreateAgencyPeople(actor: any, rows: any[]) {
@@ -316,7 +322,7 @@ export class PlatformService {
       if (!agency) { results.push({ row: i + 2, email: row.email, agency: raw, error: `Agency "${raw || '(blank)'}" not found. Use a code (${agencies.map((a) => a.code).join(', ')}) or the exact agency name.` }); continue; }
       try {
         const created = await this.createAgencyUser(actor, agency.id, row, { bulk: true });
-        results.push({ row: i + 2, agency: agency.name, agencyCode: agency.code, email: created.user.email, success: true, emailSent: created.emailSent, mailError: created.mailError });
+        results.push({ row: i + 2, agency: agency.name, agencyCode: agency.code, email: created.user.email, success: true, emailSent: created.emailSent, mailError: created.mailError, ...((created as any).initialPassword ? { initialPassword: (created as any).initialPassword } : {}) });
       } catch (error: any) {
         results.push({ row: i + 2, agency: agency.name, agencyCode: agency.code, email: row.email, error: error?.message || 'Unable to create user' });
       }
@@ -404,6 +410,7 @@ export class PlatformService {
   }
 
   async setLocationShared(actor: any, locationId: string, isShared: boolean) {
+    if (isSingleAgency() && isShared) throw new ForbiddenException('Shared sites are not used in a single-agency install');
     this.assertPermission(actor, 'agencies.create');
     const location = await this.prisma.location.findUnique({ where: { id: locationId } });
     if (!location) throw new NotFoundException('Location not found');
@@ -438,6 +445,7 @@ export class PlatformService {
   }
 
   async createGlobalGate(actor: any, input: any) {
+    if (!(await loadFeatures(this.prisma)).globalRoles) throw new ForbiddenException('Super Gate Officer accounts are switched off (Branding & settings → Features)');
     if (actor.role !== Role.SUPER_ADMIN) throw new ForbiddenException();
     const fullName = String(input.fullName || '').trim();
     const email = String(input.email || '').trim().toLowerCase();
@@ -460,7 +468,7 @@ export class PlatformService {
     await this.prisma.user.update({ where: { id: userId }, data: { passwordHash, mustChangePassword: true } });
     const mailResult = await this.mail.sendPasswordReset(target.email, target.fullName, initialPassword, undefined, (target.role === Role.ADMIN || target.role === Role.STAFF || target.role === Role.GATE) ? target.organisationId : undefined);
     await this.audit.log({ action: 'PLATFORM_PASSWORD_RESET', entity: 'User', entityId: userId, userId: actor.id, details: { targetRole: target.role, email: target.email } });
-    return { userId, email: target.email, fullName: target.fullName, emailSent: !!mailResult?.ok, ...(showTempInAdmin() ? { initialPassword } : {}) };
+    return { userId, email: target.email, fullName: target.fullName, emailSent: !!mailResult?.ok, ...(showTempInAdmin() || !mailResult?.ok ? { initialPassword } : {}) };
   }
 
   async setUserActive(actor: any, userId: string, isActive: boolean) {

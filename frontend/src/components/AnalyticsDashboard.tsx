@@ -49,6 +49,9 @@ import StatusPill from '@/components/ui/StatusPill';
 import Tooltip, { InfoTip } from '@/components/ui/Tooltip';
 import { Empty, Field, Fields, SkeletonList } from '@/components/ui/Bits';
 import PersonLink from '@/components/PersonLink';
+import HostLabel from '@/components/HostLabel';
+import { inviteHostName } from '@/lib/inviteHost';
+import { checkOfficer } from '@/lib/gateOfficers';
 import { VisitorCard } from '@/components/InviteBits';
 import { useBrand } from '@/components/BrandProvider';
 import { scale } from '@/lib/brand';
@@ -921,13 +924,13 @@ export default function AnalyticsDashboard({
             <Fields>
               <Field label="Description">{detail.invite?.purpose}</Field>
               <Field label="Purpose">{detail.invite?.category && <StatusPill status={detail.invite.category} />}</Field>
-              <Field label="Host">{detail.invite?.host && <PersonLink id={detail.invite.host.id} name={detail.invite.host.fullName} />}</Field>
+              <Field label="Host"><HostLabel invite={detail.invite} /></Field>
               <Field label="Arriving by">{detail.invite?.expectedMode && MODE_LABEL[detail.invite.expectedMode]}</Field>
               <Field label="Arrived by">{detail.enteredAt ? MODE_LABEL[detail.entryMode || 'PEDESTRIAN'] : null}</Field>
               <Field label="Location">{detail.locationName}</Field>
               <Field label="Gate">{detail.gateName}</Field>
-              <Field label="Checked in">{detail.enteredAt && `${fmtDate(detail.enteredAt)}${detail.entryByName ? ` · ${detail.entryByName}` : ''}`}</Field>
-              <Field label="Checked out">{detail.exitedAt && `${fmtDate(detail.exitedAt)}${detail.exitByName ? ` · ${detail.exitByName}` : ''}`}</Field>
+              <Field label="Checked in">{detail.enteredAt && `${fmtDate(detail.enteredAt)}${checkOfficer(detail, 'in') ? ` by ${checkOfficer(detail, 'in')}` : ''}`}</Field>
+              <Field label="Checked out">{detail.exitedAt && `${fmtDate(detail.exitedAt)}${checkOfficer(detail, 'out') ? ` by ${checkOfficer(detail, 'out')}` : ''}`}</Field>
               <Field label="Email">{detail.email}</Field>
               <Field label="Phone">{detail.phone}</Field>
               {(detail.particulars || []).some((p: any) => p.kind === 'WITHHELD') && (
@@ -1021,7 +1024,7 @@ export default function AnalyticsDashboard({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold text-slate-800">{inv.purpose || catLabel(inv.category)}</span>
                       <span className="block truncate text-xs text-slate-500">
-                        {[catLabel(inv.category), inv.host?.fullName, `${inv.visitors?.length || 0}/${inv.guestCount || 1} guests`, relTime(inv.createdAt)].filter(Boolean).join(' · ')}
+                        {[catLabel(inv.category), inviteHostName(inv), `${inv.visitors?.length || 0}/${inv.guestCount || 1} guests`, relTime(inv.createdAt)].filter(Boolean).join(' · ')}
                       </span>
                     </span>
                     <StatusPill status={inv.status} />
@@ -1037,7 +1040,7 @@ export default function AnalyticsDashboard({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-semibold text-slate-800">{v.fullName}</span>
                         <span className="block truncate text-xs text-slate-500">
-                          {[v.invite?.category && catLabel(v.invite.category), v.invite?.purpose, v.invite?.host?.fullName, relTime(v.enteredAt || v.createdAt)].filter(Boolean).join(' · ')}
+                          {[v.invite?.category && catLabel(v.invite.category), v.invite?.purpose, inviteHostName(v.invite), relTime(v.enteredAt || v.createdAt)].filter(Boolean).join(' · ')}
                         </span>
                       </span>
                       <StatusPill status={v.status} />

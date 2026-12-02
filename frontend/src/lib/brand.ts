@@ -1,6 +1,6 @@
 /** Brand colour engine: turns one hex colour into a 50–950 scale of CSS variables. */
 
-export const APP_VERSION = '1.0.1-v31';
+export const APP_VERSION = '1.0.1-v36';
 
 export type LoginBranding = {
   logoUrl?: string | null;
@@ -17,6 +17,15 @@ export type LoginBranding = {
 };
 
 export type PublicBranding = {
+  /** v36: platform-wide feature toggles (all default on except rfid) */
+  features?: { globalRoles?: boolean; calls?: boolean; guestSelfRegistration?: boolean; identityReview?: boolean; dispatch?: boolean; attendance?: boolean; contractors?: boolean; rfid?: boolean; manualExit?: boolean };
+  /** v36: resolved top stripe for this organisation (own colours, else platform default) */
+  stripeEnabled?: boolean;
+  stripeRed?: string | null;
+  stripeNavy?: string | null;
+  stripeSky?: string | null;
+  stripeLeaf?: string | null;
+  stripeOwn?: { enabled: boolean | null; red: string | null; navy: string | null; sky: string | null; leaf: string | null };
   name: string;
   appName?: string;
   logoUrl?: string | null;

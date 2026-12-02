@@ -3,17 +3,19 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Download, IdCard, Loader2, Printer, Tag, TriangleAlert, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useBrand } from '@/components/BrandProvider';
 import Sheet from '@/components/ui/Sheet';
 
-export type GatePassProtocol = 'PLAIN_TAGS' | 'PRINTED_PASS' | 'NONE';
+export type GatePassProtocol = 'PLAIN_TAGS' | 'PRINTED_PASS' | 'NONE' | 'RFID_TAGS';
 
 export const PROTOCOL_OPTIONS: Array<{ v: GatePassProtocol; title: string; short: string; body: string }> = [
   { v: 'PLAIN_TAGS', title: 'Plain tags', short: 'Plain tags', body: 'Tags issued at each gate, returned at exit.' },
   { v: 'PRINTED_PASS', title: 'Printed pass', short: 'Printed pass', body: 'Vicit prints a photo pass with the QR, returned at exit.' },
+  { v: 'RFID_TAGS', title: 'RFID badge', short: 'RFID badge', body: 'Tap an RFID card at issue; photo badge printed on it, returned at exit.' },
   { v: 'NONE', title: 'No cards', short: 'No cards', body: 'Guests use their registration QR only.' },
 ];
 
-export const kindLabel = (k: string) => (k === 'PASS' ? 'Pass' : 'Tag');
+export const kindLabel = (k: string) => (k === 'PASS' ? 'Pass' : k === 'RFID' ? 'RFID badge' : 'Tag');
 
 export function hostDestination(host: any, purpose?: string) {
   return [host?.fullName, host?.portfolio].filter(Boolean).join(' · ') || purpose || '';
@@ -320,13 +322,19 @@ export function CloseItemRow({ item, onChanged, onError, here = true }: { item: 
  */
 export function GatePassPanel({ guest, protocol, gate, gateNumber, isFirstGate, passGateId, defaultDestination, onChanged, onError, onPreview }: { guest: any; protocol: GatePassProtocol; gate: any; gateNumber?: number; isFirstGate: boolean; passGateId?: string | null; defaultDestination: string; onChanged: () => void; onError: (m: string) => void; onPreview: (ids: string[]) => void }) {
   const [tagNo, setTagNo] = useState('');
+  const [uid, setUid] = useState('');
   const [dest, setDest] = useState(defaultDestination);
   const [busy, setBusy] = useState(false);
   useEffect(() => setDest(defaultDestination), [defaultDestination, gate?.id]);
   const items: any[] = guest.passItems || [];
   const open = items.filter((i) => i.status === 'ISSUED');
-  const openHere = open.filter((i) => i.gateId === gate?.id);
-  const openElsewhere = open.filter((i) => i.gateId !== gate?.id);
+  // v32: an item issued at another entry point of this gate (e.g. North vs South) counts as here.
+  const atThisGate = (i: any) => i.gateId === gate?.id || (!!i.gate && !!gate && i.gate.locationId === gate.locationId && i.gate.sequence === gate.sequence);
+  const openHere = open.filter(atThisGate);
+  const openElsewhere = open.filter((i) => !atThisGate(i));
+  const rfidOut = open.find((i) => i.kind === 'RFID');
+  const { brand } = useBrand();
+  const rfidOn = (brand as any)?.features?.rfid === true;
   const live = guest.status === 'INVITED' || guest.status === 'ARRIVED';
   const tagHere = openHere.find((i) => i.kind === 'TAG');
   const passOut = open.find((i) => i.kind === 'PASS');
@@ -348,10 +356,22 @@ export function GatePassPanel({ guest, protocol, gate, gateNumber, isFirstGate, 
     finally { setBusy(false); }
   };
 
+  const issueRfid = async (raw: string) => {
+    const v = raw.trim();
+    if (!v) return;
+    setBusy(true);
+    try {
+      await api.issuePassItem({ visitorId: guest.id, gateId: gate.id, rfidUid: v, tagNumber: tagNo.trim() || undefined });
+      setUid(''); setTagNo('');
+      onChanged();
+    } catch (e: any) { onError(e?.message || 'Could not link the card'); setUid(''); }
+    finally { setBusy(false); }
+  };
+
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3" data-testid="gate-pass-panel">
       <div className="flex items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">{protocol === 'PRINTED_PASS' ? <IdCard size={14} /> : <Tag size={14} />}{protocol === 'PRINTED_PASS' ? 'Printed pass' : protocol === 'PLAIN_TAGS' ? 'Gate tag' : 'Outstanding items'}</p>
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">{protocol === 'PRINTED_PASS' || protocol === 'RFID_TAGS' ? <IdCard size={14} /> : <Tag size={14} />}{protocol === 'PRINTED_PASS' ? 'Printed pass' : protocol === 'RFID_TAGS' ? 'RFID badge' : protocol === 'PLAIN_TAGS' ? 'Gate tag' : 'Outstanding items'}</p>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">{isFirstGate ? 'Gate 1 · Main' : `Gate ${gateNumber || 2}`}</span>
       </div>
 
@@ -375,6 +395,32 @@ export function GatePassPanel({ guest, protocol, gate, gateNumber, isFirstGate, 
       )}
       {protocol === 'PLAIN_TAGS' && tagHere && !isFirstGate && tagHere.destination && <p className="text-[11px] text-slate-500">Destination: {tagHere.destination}</p>}
 
+      {protocol === 'RFID_TAGS' && rfidOn && live && !rfidOut && canPrintHere && (
+        <div className="space-y-1.5" data-testid="rfid-issue-form">
+          <div className="flex gap-2">
+            <input
+              className="input min-w-0 flex-1 !py-2 font-mono text-sm"
+              value={uid}
+              onChange={(e) => setUid(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); issueRfid(uid); } }}
+              placeholder={guest.photoPath ? 'Tap card on reader…' : 'Photo needed first'}
+              disabled={busy || !guest.photoPath}
+              autoFocus
+              autoComplete="off"
+              aria-label="RFID card"
+              data-testid="rfid-input"
+            />
+            <button type="button" className="btn-primary shrink-0 !px-3.5 !py-2 text-sm" disabled={busy || !uid.trim()} onClick={() => issueRfid(uid)}>{busy ? '…' : 'Link'}</button>
+          </div>
+          <input className="input !py-1.5 text-xs" value={tagNo} onChange={(e) => setTagNo(e.target.value)} placeholder="Badge no. (optional)" aria-label="Badge number (optional)" />
+        </div>
+      )}
+      {protocol === 'RFID_TAGS' && rfidOn && live && rfidOut && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-600">Card {rfidOut.tagNumber || String(rfidOut.rfidUid || '').slice(-6)}</span>
+          {canPrintHere && <PassPdfButtons visitorIds={[guest.id]} compact disabled={!guest.photoPath} onDone={onChanged} onError={onError} />}
+        </div>
+      )}
       {protocol === 'PRINTED_PASS' && live && (
         canPrintHere ? (
           <div className="flex flex-wrap items-center gap-2">

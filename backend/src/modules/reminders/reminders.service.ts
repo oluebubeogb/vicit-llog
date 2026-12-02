@@ -5,6 +5,7 @@ import { MailService } from '../mail/mail.service';
 import { AuditService } from '../audit/audit.service';
 import { fmtAppTime } from '../../common/utils/app-time';
 import { publicFrontendBase } from '../../common/utils/urls';
+import { resolveHostRecipient } from '../../common/utils/invite-host';
 
 type Kind = 'DAY' | 'HOUR';
 
@@ -108,20 +109,23 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     const names = guests.map((v) => v.fullName).join(', ');
     const base = publicFrontendBase(invite.organisation?.customDomain);
 
-    await this.notifications.create({
-      userId: invite.hostId,
-      title: kind === 'DAY' ? 'Visit tomorrow' : 'Visit in 1 hour',
-      body: `${names || 'Your guest'} — "${invite.purpose}" ${lead} (${when}). Confirm you are available or postpone.`,
-      meta: { type: 'VISIT_REMINDER', kind, inviteId, expectedAt: invite.expectedAt.toISOString(), actions: ['confirm-availability', 'postpone'] },
-      channels: ['in_app'],
-    }).catch((e) => this.logger.warn(`in-app reminder failed: ${e?.message}`));
+    const recipient = await resolveHostRecipient(this.prisma, invite);
+    if (recipient) {
+      await this.notifications.create({
+        userId: recipient.userId,
+        title: kind === 'DAY' ? 'Visit tomorrow' : 'Visit in 1 hour',
+        body: `${names || 'Your guest'} — "${invite.purpose}" ${lead} (${when}). Confirm you are available or postpone.`,
+        meta: { type: 'VISIT_REMINDER', kind, inviteId, expectedAt: invite.expectedAt.toISOString(), actions: ['confirm-availability', 'postpone'] },
+        channels: ['in_app'],
+      }).catch((e) => this.logger.warn(`in-app reminder failed: ${e?.message}`));
+    }
 
     if (!this.mail.isEnabled()) {
       this.logger.log(`[reminder:${kind}] SMTP not configured — in-app only for invite ${inviteId}`);
     } else {
-      if (invite.host.email) {
+      if (recipient?.email) {
         await this.mail.sendNotice({
-          to: invite.host.email,
+          to: recipient.email,
           organisationId: invite.organisationId,
           subject: `Reminder: ${invite.purpose} ${lead}`,
           eyebrow: kind === 'DAY' ? 'Tomorrow' : 'In 1 hour',

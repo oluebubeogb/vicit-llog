@@ -164,7 +164,7 @@ export class VisitorsService {
       const r: any = await this.mail.sendVisitorQrEmail({
         to: visitor.email,
         guestName: visitor.fullName,
-        hostName: invite.host.fullName,
+        hostName: (invite as any).hostName || invite.host.fullName,
         purpose: invite.purpose,
         passphrase: invite.passphrase,
         qrPng,
@@ -259,7 +259,7 @@ export class VisitorsService {
     if (invite.host?.email) {
       await this.mail.sendHostVisitorUpdate({
         to: invite.host.email,
-        hostName: invite.host.fullName,
+        hostName: (invite as any).hostName || invite.host.fullName,
         guestName: visitor.fullName,
         purpose: invite.purpose,
         event: 'photo',
@@ -274,7 +274,7 @@ export class VisitorsService {
       await this.mail.sendVisitorQrEmail({
         to: visitor.email,
         guestName: visitor.fullName,
-        hostName: invite.host.fullName,
+        hostName: (invite as any).hostName || invite.host.fullName,
         purpose: invite.purpose,
         passphrase: invite.passphrase,
         qrPng,

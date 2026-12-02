@@ -2,6 +2,7 @@
 
 import { Phone, PhoneCall } from 'lucide-react';
 import clsx from 'clsx';
+import { useBrand } from '@/components/BrandProvider';
 
 /** PSTN / handset dial — never used for the in-app WebRTC ring. */
 export function PhoneCallLink({
@@ -38,6 +39,8 @@ export function InAppCallButton({
   label?: string;
   compact?: boolean;
 }) {
+  const { brand } = useBrand();
+  if ((brand as any)?.features?.calls === false) return null;
   return (
     <button
       type="button"

@@ -1,5 +1,6 @@
 'use client';
 
+import { useBrand } from '@/components/BrandProvider';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getUser } from '@/lib/api';
@@ -35,6 +36,7 @@ import PhotoGallery, { GalleryImage } from '@/components/PhotoGallery';
 import CaptureThumbGrid from '@/components/CaptureThumbGrid';
 import { InAppCallButton, PhoneCallLink } from '@/components/CallButtons';
 import CheckpointTracker from '@/components/CheckpointTracker';
+import CheckpointRows from '@/components/CheckpointRows';
 import { GatePassPanel, TagsOutPanel, PassItemHistory, PassPdfButtons, PassPreviewSheet, hostDestination, type GatePassProtocol } from '@/components/GatePass';
 import { fmtDate, MODE_LABEL } from '@/lib/format';
 import {
@@ -50,6 +52,7 @@ import {
 import { guestStep, guestTrackerGates, groupProgress, isDueAt } from '@/lib/guestRoute';
 
 export default function GatePage() {
+  const { brand } = useBrand();
   const router = useRouter();
   const [code, setCode] = useState('');
   const [result, setResult] = useState<any>(null);
@@ -95,6 +98,9 @@ export default function GatePage() {
   const [checkpointsFailed, setCheckpointsFailed] = useState(false);
   const [gatePlate, setGatePlate] = useState('');
   const [ringBusy, setRingBusy] = useState(false);
+  const [commentDraft, setCommentDraft] = useState<{ inviteId: string; text: string } | null>(null);
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentSaved, setCommentSaved] = useState(false);
   const [scrollNonce, setScrollNonce] = useState(0);
   const [passPreviewIds, setPassPreviewIds] = useState<string[]>([]);
   const guestInfoRef = useRef<HTMLDivElement>(null);
@@ -714,10 +720,58 @@ export default function GatePage() {
   const isFirstGateOfRoute = (g: any) => !!g && !routeGates.some((o: any) => o.locationId === g.locationId && o.sequence < g.sequence);
   const activeIsFirst = isFirstGateOfRoute(activeGate);
   const activeIsLast = !!activeGate && !routeGates.some((o: any) => o.locationId === activeGate.locationId && o.sequence < activeGate.sequence) ;
+  // v32: live sync between entry points + USB RFID readers (keyboard wedge: UID then Enter).
+  const lookupRef = useRef(lookup);
+  lookupRef.current = lookup;
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const id = (e as CustomEvent).detail?.visitorId;
+      const r = resultRef.current;
+      if (id && r?.visitors?.some((v: any) => v.id === id)) lookupRef.current(undefined, { silent: true });
+    };
+    window.addEventListener('vicit:gate-sync', onSync);
+    let buf = '';
+    let last = 0;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const now = Date.now();
+      if (now - last > 80) buf = '';
+      last = now;
+      if (e.key === 'Enter') {
+        if (/^[0-9A-Fa-f]{4,32}$/.test(buf)) { e.preventDefault(); const uid = buf; setCode(uid); codeRef.current = uid; lookupRef.current(uid); }
+        buf = '';
+      } else if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('vicit:gate-sync', onSync); window.removeEventListener('keydown', onKey); };
+  }, []);
+  const [exitFor, setExitFor] = useState<string | null>(null);
+  const [exitNote, setExitNote] = useState('');
+  const [exitFlags, setExitFlags] = useState<Record<string, string[]>>({});
+  const markExited = async (v: any) => {
+    setActionLoading(v.id + '-markexit');
+    try {
+      const r: any = await api.markExited(v.id, exitNote.trim());
+      const flags = (r?.unreturned || []).map((i: any) => typeof i === 'string' ? i : `${i.label || i.kind || 'Item'}${i.tagNumber ? ' ' + i.tagNumber : ''} not returned`);
+      setExitFlags((c) => ({ ...c, [v.id]: flags }));
+      setExitFor(null); setExitNote('');
+      await lookupRef.current(undefined, { silent: true });
+    } catch (e: any) { setError(e?.message || 'Could not mark exited'); }
+    finally { setActionLoading(''); }
+  };
+  // v32: every entry point of the officer's gate (e.g. North + South of Main Gate) counts as "here".
+  const activePoints: string[] = (() => {
+    const g = routeGates.find((x: any) => x.id === activeGateId) || activeGate;
+    if (!g) return activeGateId ? [activeGateId] : [];
+    const lid = g.locationId || g.location?.id;
+    const ids = routeGates.filter((x: any) => (x.locationId || x.location?.id) === lid && x.sequence === g.sequence).map((x: any) => x.id);
+    return ids.length ? ids : [g.id];
+  })();
   const passBlockFor = (v: any) => {
     if (v.status !== 'ARRIVED') return [] as any[];
     const open = (v.passItems || []).filter((i: any) => i.status === 'ISSUED');
-    return activeIsLast ? open : open.filter((i: any) => i.gateId === activeGateId);
+    return activeIsLast ? open : open.filter((i: any) => activePoints.includes(i.gateId));
   };
   const selectedIds = (result?.visitors || []).filter((v: any) => selectedGuests[v.id]).map((v: any) => v.id);
   const modeKey = MODES.map((m) => m.v).join(',');
@@ -740,7 +794,7 @@ export default function GatePage() {
           <input
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="Passphrase or QR data"
+            placeholder={(brand as any)?.features?.rfid === true ? 'Passphrase, QR or RFID tap' : 'Passphrase or QR'}
             autoCapitalize="characters"
             autoCorrect="off"
             autoComplete="off"
@@ -867,8 +921,9 @@ export default function GatePage() {
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400">Visiting</p>
                 <p className="font-semibold text-slate-900">
-                  <PersonLink id={result.host?.id} name={result.host?.fullName} className="font-semibold" />
+                  {result.host?.external ? <span>{result.host.fullName}</span> : <PersonLink id={result.host?.id} name={result.host?.fullName} className="font-semibold" />}
                 </p>
+                {result.host?.external && <p className="text-[11px] text-slate-500">{[result.host.portfolio, result.host.phone].filter(Boolean).join(' · ')}{result.host.viaAdmin ? ` · via ${result.host.viaAdmin}` : ' · via admin'}</p>}
                 <p className="mt-0.5 text-sm text-slate-600">{result.purpose}</p>
               </div>
               {result.category && <StatusPill status={result.category} />}
@@ -901,6 +956,41 @@ export default function GatePage() {
               </div>
             )}
           </div>
+
+          {result.inviteId && (() => {
+            const draft = commentDraft && commentDraft.inviteId === result.inviteId ? commentDraft.text : (result.gateComment || '');
+            const dirty = draft !== (result.gateComment || '');
+            return (
+              <div className="card flex flex-col gap-2 p-3" data-testid="gate-comment">
+                <textarea
+                  className="input min-h-[64px] resize-none text-sm"
+                  placeholder="Comment for this visit"
+                  value={draft}
+                  maxLength={1000}
+                  onChange={(e) => { setCommentSaved(false); setCommentDraft({ inviteId: result.inviteId, text: e.target.value }); }}
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-ghost !px-3 !py-2 text-xs"
+                    disabled={!dirty || commentBusy}
+                    onClick={async () => {
+                      setCommentBusy(true);
+                      try {
+                        await api.saveGateComment(result.inviteId, draft);
+                        setCommentSaved(true);
+                        setCommentDraft(null);
+                        await refreshSilently();
+                      } catch (e: any) { setError(e.message || 'Could not save the comment'); }
+                      finally { setCommentBusy(false); }
+                    }}
+                  >{commentBusy ? 'Saving…' : 'Save comment'}</button>
+                  {commentSaved && !dirty && <span className="text-[11px] text-emerald-700">Saved</span>}
+                  {result.gateCommentBy && !dirty && !commentSaved && <span className="truncate text-[11px] text-slate-400">by {result.gateCommentBy}</span>}
+                </div>
+              </div>
+            );
+          })()}
 
           {(result.appointments || []).length > 1 && (
             <div className="surface space-y-2 p-3">
@@ -936,7 +1026,7 @@ export default function GatePage() {
               <span className="shrink-0 text-xs font-semibold text-slate-600">You are at</span>
               <select className="input min-w-0 flex-1 !py-1.5 text-sm font-semibold" value={currentCheckpoints.some((g: any) => g.id === activeGateId) ? activeGateId : ''} onChange={(e) => chooseStation(e.target.value)} aria-label="Your gate">
                 {!currentCheckpoints.some((g: any) => g.id === activeGateId) && <option value="">Choose your gate…</option>}
-                {currentCheckpoints.map((g: any) => <option key={g.id} value={g.id}>{g.name}{g.location?.name ? ` · ${g.location.name}` : ''} · Checkpoint {(g.sequence ?? 0) + 1}</option>)}
+                {currentCheckpoints.map((g: any) => <option key={g.id} value={g.id}>{g.groupName ? `${g.groupName} · ` : ""}{g.name}{g.location?.name ? ` · ${g.location.name}` : ''} · Checkpoint {(g.sequence ?? 0) + 1}</option>)}
               </select>
             </div>
           )}
@@ -1006,10 +1096,12 @@ export default function GatePage() {
             const open = expandedGuests[v.id] === true || result.visitors.length === 1;
             const step = guestStep(v, routeGates);
             const dueHere = isDueAt(v, routeGates, activeGateId);
-            const canWorkNext = !!step.next && currentCheckpoints.some((g: any) => g.id === step.next!.id);
+            // v32: the entry point of the guest's next gate that this officer works (any of North / South…)
+            const workAt = step.due.find((g: any) => currentCheckpoints.some((c: any) => c.id === g.id)) || null;
+            const canWorkNext = !!workAt;
             const draftPhotos = evidencePhotos[v.id] || [];
             const openItems = (v.gateVisits || []).flatMap((ev: any) => (ev.particulars || []).filter((x: any) => x.kind === 'WITHHELD' && !x.resolvedAt && !x.returnedAt).map((x: any) => ({ ...x, gateId: ev.gateId || ev.gate?.id, gateName: ev.gate?.name || 'a checkpoint' })));
-            const heldHere = openItems.filter((x: any) => x.gateId === activeGateId);
+            const heldHere = openItems.filter((x: any) => activePoints.includes(x.gateId));
             const heldElsewhere = openItems.filter((x: any) => x.gateId !== activeGateId);
             const showInspect = ((v.status === 'INVITED' && !cancelled && !!v.photoPath) || v.status === 'ARRIVED') && currentCheckpoints.length > 0;
             return (
@@ -1047,16 +1139,15 @@ export default function GatePage() {
                 </div>
               )}
 
-              {(v.gateVisits || []).length > 0 && <div className="space-y-2">
-                {v.gateVisits.map((event: any) => <div key={event.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                  <div className="flex items-center justify-between gap-2"><b className="text-xs text-slate-700">{event.gate?.name || 'Checkpoint'} · {event.direction === 'EXIT' ? 'Exit' : 'Entry'}</b><span className={`text-[10px] font-bold ${event.decision==='DENIED'?'text-rose-700':'text-emerald-700'}`}>{event.decision}</span></div>
-                  {(() => {
+              {(v.gateVisits || []).length > 0 && (
+                <CheckpointRows visits={v.gateVisits} renderExtra={(event: any) => {
                     const shots: GalleryImage[] = [
                       ...(event.evidencePhotos || []).map((path: string, i: number) => ({ src: particularPhoto(path), alt: `Evidence ${i + 1}` })),
                       ...(event.particulars || []).filter((x: any) => x.imagePath).map((x: any) => ({ src: particularPhoto(x.imagePath), alt: x.description })),
                     ];
                     const withheld = (event.particulars || []).filter((x: any) => x.kind === 'WITHHELD');
                     const allowed = (event.particulars || []).filter((x: any) => x.kind === 'ALLOWED');
+                    if (!withheld.length && !allowed.length && !shots.length) return null;
                     return <>
                       {withheld.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{withheld.map((x: any) => {
                         const holdingGateId = event.gateId || event.gate?.id;
@@ -1080,27 +1171,42 @@ export default function GatePage() {
                       {allowed.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{allowed.map((x: any) => <span key={x.id} className="chip !bg-emerald-50 !text-emerald-800">{x.description}</span>)}</div>}
                       {shots.length > 0 && <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">{shots.map((shot, i) => <button type="button" key={`${shot.src}-${i}`} onClick={() => setGallery({ images: shots, index: i })} className="overflow-hidden rounded-lg border border-slate-200"><img src={shot.src} alt={shot.alt || 'Checkpoint photo'} className="aspect-square w-full object-cover"/></button>)}</div>}
                     </>;
-                  })()}
-                </div>)}
-              </div>}
+                }} />
+              )}
 
                 {v.status === 'INVITED' && !v.photoPath && !cancelled && (
                   isNoContact(v) ? (
                     <button type="button" className="chip-action w-full !py-2.5" onClick={() => document.querySelector('[data-testid="no-contact-capture"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
                       <span className="chip-action-icon"><Camera size={13} /></span>
-                      {v.identityStatus === 'PENDING' ? 'Waiting for host to confirm photo' : v.gatePhotoPath ? 'Photo taken — send to host to confirm' : 'Take photo'}
+                      {v.identityStatus === 'PENDING' ? 'Waiting for host to confirm photo' : v.gatePhotoPath && !result.host?.external ? 'Photo taken — send to host to confirm' : 'Take photo'}
                     </button>
                   ) : (
                     <p className="tile-muted !py-2 text-center text-xs font-medium text-amber-700">Photo not captured yet — entry unlocks once the visitor adds a photo</p>
                   )
+                )}
+                {v.status === 'ARRIVED' && (
+                  <div className="w-full" data-testid="mark-exited">
+                    {exitFor === v.id ? (
+                      <div className="flex gap-2">
+                        <input className="input min-w-0 flex-1 !py-1.5 text-xs" value={exitNote} onChange={(e) => setExitNote(e.target.value)} placeholder="Note (e.g. left without scanning out)" />
+                        <button type="button" className="btn-danger shrink-0 !px-3 !py-1.5 text-xs" disabled={!!actionLoading || exitNote.trim().length < 3} onClick={() => markExited(v)}>{actionLoading === v.id + '-markexit' ? '…' : 'Confirm'}</button>
+                        <button type="button" className="btn-ghost shrink-0 !px-2 !py-1.5 text-xs" onClick={() => setExitFor(null)}>Cancel</button>
+                      </div>
+                    ) : (
+                      <button type="button" className="text-[11px] font-semibold text-slate-500 underline" onClick={() => { setExitFor(v.id); setExitNote(''); }}>Mark exited</button>
+                    )}
+                  </div>
+                )}
+                {exitFlags[v.id]?.length > 0 && (
+                  <p className="w-full rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">Flagged: {exitFlags[v.id].join(' · ')}</p>
                 )}
                 {showInspect && !dueHere && (
                   <div className="flex w-full flex-wrap items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5" data-testid="guest-not-due">
                     <p className="min-w-0 flex-1 text-xs font-semibold text-amber-900">
                       {step.next ? `Next for this guest: ${step.next.name}` : 'Nothing left for this guest at this gate.'}{!activeGateId && currentCheckpoints.length > 1 ? ' · choose your gate above' : ''}
                     </p>
-                    {canWorkNext && step.next!.id !== activeGateId && (
-                      <button type="button" className="chip-action !py-1.5 text-[11px]" onClick={() => chooseStation(step.next!.id)} data-testid="work-at-next">Work at {step.next!.name}</button>
+                    {canWorkNext && workAt!.id !== activeGateId && (
+                      <button type="button" className="chip-action !py-1.5 text-[11px]" onClick={() => chooseStation(workAt!.id)} data-testid="work-at-next">Work at {workAt!.name}</button>
                     )}
                   </div>
                 )}

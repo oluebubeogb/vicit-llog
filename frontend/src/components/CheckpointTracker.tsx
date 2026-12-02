@@ -19,19 +19,30 @@ export default function CheckpointTracker({
   className,
   activeGateId,
 }: {
-  gates: Array<{ id: string; name: string; sequence?: number }>;
+  gates: Array<{ id: string; name: string; sequence?: number; groupName?: string | null; locationId?: string | null; points?: string[] }>;
   visits?: Visit[];
   direction?: 'ENTRY' | 'EXIT' | 'both';
   className?: string;
   activeGateId?: string;
 }) {
   if (!gates?.length) return null;
-  const ordered = [...gates].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+  // v32: entry points of one gate (same site + sequence + group name) show as one stop.
+  const merged = new Map<string, { id: string; name: string; sequence?: number; points: string[] }>();
+  for (const g of gates) {
+    const key = g.groupName ? `${g.locationId || ''}|${g.sequence}|${g.groupName}` : g.id;
+    const cur = merged.get(key);
+    const pts = g.points?.length ? g.points : [g.id];
+    if (cur) cur.points.push(...pts);
+    else merged.set(key, { id: g.id, name: g.groupName && !g.points ? g.groupName : g.name, sequence: g.sequence, points: [...pts] });
+  }
+  const ordered = Array.from(merged.values()).sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+  const pointsOf = (gateId: string) => ordered.find((g) => g.id === gateId)?.points || [gateId];
   const exitOrder = [...ordered].reverse();
 
   function holding(gateId: string) {
+    const pts = pointsOf(gateId);
     return visits.some((v) =>
-      (v.gateId || v.gate?.id) === gateId
+      pts.includes(String(v.gateId || v.gate?.id))
       && (v.particulars || []).some((p) => p.kind === 'WITHHELD' && !p.resolvedAt && !p.returnedAt),
     );
   }
@@ -39,7 +50,8 @@ export default function CheckpointTracker({
   const heldNames = ordered.filter((g) => holding(g.id)).map((g) => g.name);
 
   function state(gateId: string, dir: 'ENTRY' | 'EXIT') {
-    const ev = [...visits].reverse().find((v) => (v.gateId || v.gate?.id) === gateId && (v.direction || 'ENTRY') === dir);
+    const pts = pointsOf(gateId);
+    const ev = [...visits].reverse().find((v) => pts.includes(String(v.gateId || v.gate?.id)) && (v.direction || 'ENTRY') === dir);
     if (!ev) return 'pending';
     if (ev.decision === 'PASSED') return 'passed';
     if (ev.decision === 'DENIED') return 'denied';
@@ -60,7 +72,7 @@ export default function CheckpointTracker({
                   <span
                     className={clsx(
                       'relative flex h-8 w-8 items-center justify-center rounded-full text-white shadow-sm ring-2',
-                      activeGateId === g.id ? 'ring-brand-400' : 'ring-white',
+                      activeGateId && g.points.includes(activeGateId) ? 'ring-brand-400' : 'ring-white',
                       st === 'passed' && 'bg-emerald-500',
                       st === 'denied' && 'bg-rose-500',
                       st === 'pending' && 'bg-slate-200 text-slate-500',

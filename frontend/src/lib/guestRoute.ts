@@ -8,16 +8,17 @@
  *  - exit (after arrival): gates are walked in reverse, highest sequence first (EXIT / PASSED).
  */
 
-export type RouteGate = { id: string; name: string; sequence: number; locationId?: string | null; location?: { id?: string; name?: string } | null };
+export type RouteGate = { id: string; name: string; sequence: number; locationId?: string | null; location?: { id?: string; name?: string } | null; groupName?: string | null; points?: string[] };
 export type GuestEvent = { gateId?: string; gate?: { id?: string; name?: string; sequence?: number; locationId?: string | null } | null; decision?: string; direction?: string | null; occurredAt?: string };
 export type Guest = { id: string; fullName?: string; status?: string; gateVisits?: GuestEvent[] };
 
 export type GuestStep = {
   /** ENTRY before arrival, EXIT after arrival, null when nothing is left to do here. */
   direction: 'ENTRY' | 'EXIT' | null;
-  /** The gate the guest must pass next (first of `due` when the site is not known yet). */
+  /** The gate the guest must pass next (first of `due` when the site is not known yet). v32: named after the
+   *  whole gate (e.g. "Main Gate") when it has several entry points. */
   next: RouteGate | null;
-  /** Every gate the guest may be passed at right now (one per site before the first gate). */
+  /** Every gate / entry point the guest may be passed at right now (one gate per site before the first gate). */
   due: RouteGate[];
   /** The guest's site once they have passed any gate. */
   siteId: string | null;
@@ -42,33 +43,58 @@ export function guestSiteId(guest: Guest, route: RouteGate[]): string | null {
   return null;
 }
 
+/** v32: gates at the same site + sequence are entry points of ONE gate (e.g. North / South of Main Gate). */
+export function pointGroups(gates: RouteGate[]): RouteGate[][] {
+  const map = new Map<string, RouteGate[]>();
+  for (const g of gates) {
+    const k = `${loc(g)}|${g.sequence}`;
+    map.set(k, [...(map.get(k) || []), g]);
+  }
+  return Array.from(map.values()).sort((a, b) => a[0].sequence - b[0].sequence);
+}
+
+export function groupLabel(group: RouteGate[]) {
+  return group.find((g) => g.groupName)?.groupName || group.map((g) => g.name).join(' / ');
+}
+
+/** One synthetic gate standing for all entry points of a gate (id = first point, points = every id). */
+function asOne(group: RouteGate[]): RouteGate {
+  if (group.length === 1) return group[0];
+  return { ...group[0], name: groupLabel(group), points: group.map((g) => g.id) };
+}
+
 export function guestStep(guest: Guest, route: RouteGate[]): GuestStep {
   const events = guest.gateVisits || [];
   const siteId = guestSiteId(guest, route);
   const status = guest.status || 'INVITED';
   const none: GuestStep = { direction: null, next: null, due: [], siteId };
   if (!route.length) return none;
-  const bySite = new Map<string, RouteGate[]>();
-  for (const g of route) {
-    const k = loc(g);
-    bySite.set(k, [...(bySite.get(k) || []), g]);
+  const bySite = new Map<string, RouteGate[][]>();
+  for (const group of pointGroups(route)) {
+    const k = loc(group[0]);
+    bySite.set(k, [...(bySite.get(k) || []), group]);
   }
-  bySite.forEach((list) => list.sort((a, b) => a.sequence - b.sequence));
+  const cleared = (group: RouteGate[], dir: 'ENTRY' | 'EXIT') => {
+    // the latest event at any point of this gate decides
+    let last: GuestEvent | undefined;
+    for (const e of events) if (group.some((g) => g.id === gid(e)) && (e.direction || 'ENTRY') === dir) last = e;
+    return last?.decision === 'PASSED';
+  };
   if (status === 'INVITED') {
-    const passed = (g: RouteGate) => latest(events, g.id, 'ENTRY')?.decision === 'PASSED';
     const sites = siteId && bySite.has(siteId) ? [siteId] : Array.from(bySite.keys());
     const due: RouteGate[] = [];
+    let next: RouteGate | null = null;
     for (const s of sites) {
-      const next = (bySite.get(s) || []).find((g) => !passed(g));
-      if (next) due.push(next);
+      const group = (bySite.get(s) || []).find((g) => !cleared(g, 'ENTRY'));
+      if (group) { due.push(...group); next = next || asOne(group); }
     }
-    return { direction: 'ENTRY', next: due[0] || null, due, siteId };
+    return { direction: 'ENTRY', next, due, siteId };
   }
   if (status === 'ARRIVED') {
     const site = siteId && bySite.has(siteId) ? siteId : Array.from(bySite.keys())[0];
     const list = [...(bySite.get(site) || [])].reverse();
-    const next = list.find((g) => latest(events, g.id, 'EXIT')?.decision !== 'PASSED') || null;
-    return { direction: 'EXIT', next, due: next ? [next] : [], siteId: site || null };
+    const group = list.find((g) => !cleared(g, 'EXIT')) || null;
+    return { direction: 'EXIT', next: group ? asOne(group) : null, due: group || [], siteId: site || null };
   }
   return none;
 }
@@ -82,7 +108,7 @@ export function isDueAt(guest: Guest, route: RouteGate[], gateId?: string | null
 /** Gates to draw in the guest's own tracker: their site once known, else the whole route. */
 export function guestTrackerGates(guest: Guest, route: RouteGate[]) {
   const site = guestSiteId(guest, route);
-  return site ? route.filter((g) => loc(g) === site) : route;
+  return pointGroups(site ? route.filter((g) => loc(g) === site) : route).map(asOne);
 }
 
 /** One short phrase per guest, used for the group header, e.g. "at Block B Desk". */

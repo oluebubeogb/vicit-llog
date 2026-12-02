@@ -138,6 +138,12 @@ export default function NewInvitePage() {
   const { brand } = useBrand();
   const [viewerRole, setViewerRole] = useState<string | null>(null);
   useEffect(() => { setViewerRole(getUser()?.role ?? null); }, []);
+  // v32: paper request — admin enters a host who has no account (alerts come to this admin).
+  const canPaperHost = viewerRole === 'ADMIN' || viewerRole === 'SUPER_ADMIN';
+  const [paperHost, setPaperHost] = useState(false);
+  const [hostName, setHostName] = useState('');
+  const [hostPhone, setHostPhone] = useState('');
+  const [hostOffice, setHostOffice] = useState('');
   const inviteBlocked = !!viewerRole && !canCreateInvites(viewerRole, (brand as any)?.superAdminCanInvite);
 
   const placeholders = [
@@ -265,6 +271,7 @@ export default function NewInvitePage() {
         expectedMode: mode,
         category: purpose,
         expectedAt: expectedAtIso(),
+        ...(paperHost && canPaperHost ? { hostName: hostName.trim(), hostPhone: hostPhone.trim(), hostOffice: hostOffice.trim() || undefined } : {}),
         ...(isVehicleMode(mode) ? { vehiclePlate: vehiclePlate.trim() || undefined, vehicleDetails: vehicleDetails.trim() || undefined } : {}),
       });
       setResult(data);
@@ -384,6 +391,7 @@ export default function NewInvitePage() {
             <p className="flex items-center gap-1 text-xs font-medium text-slate-500">
               Passphrase <InfoTip text="Backup code the gate officer can type if the QR can’t be scanned." size={12} />
             </p>
+            {result.hostName && <p className="mt-1 text-xs font-semibold text-slate-600">Give this to {result.hostName}{result.hostPhone ? ` (${result.hostPhone})` : ''}</p>}
             <p className="mt-1 font-mono text-2xl font-bold tracking-[0.25em] text-gradient">{result.passphrase}</p>
           </div>
           {result.noContactGuests?.length > 0 && (
@@ -450,6 +458,19 @@ export default function NewInvitePage() {
               ))}
             </div>
           </div>
+          {canPaperHost && (
+            <div className="space-y-2" data-testid="paper-host">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={paperHost} onChange={(e) => setPaperHost(e.target.checked)} /> Host without account (paper request)</label>
+              {paperHost && (
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input className="input" value={hostName} onChange={(e) => setHostName(e.target.value)} placeholder="Host name" required />
+                  <input className="input" type="tel" value={hostPhone} onChange={(e) => setHostPhone(e.target.value)} placeholder="Host phone" required />
+                  <input className="input" value={hostOffice} onChange={(e) => setHostOffice(e.target.value)} placeholder="Office (optional)" />
+                  <p className="text-[11px] text-slate-500 sm:col-span-3">Alerts come to you. Give the passphrase to the host.</p>
+                </div>
+              )}
+            </div>
+          )}
           <label className="block">
             <span className="label">Description</span>
             <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={placeholders[placeholderIndex]} className="input resize-none text-sm" required />

@@ -99,7 +99,9 @@ export class MailService {
 
   constructor(@Optional() private prisma?: PrismaService) {}
 
+  /** v36: MAIL_ENABLED defaults to true; set MAIL_ENABLED=false to send nothing. Needs SMTP_HOST + SMTP_FROM. */
   private enabled() {
+    if (String(process.env.MAIL_ENABLED ?? 'true').trim().toLowerCase() === 'false') return false;
     return Boolean(process.env.SMTP_HOST && process.env.SMTP_FROM);
   }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { useBrand } from '@/components/BrandProvider';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api, getUser } from '@/lib/api';
@@ -9,7 +10,7 @@ import { Empty, Notice, SkeletonList } from '@/components/ui/Bits';
 import SleekOverlay from '@/components/ui/SleekOverlay';
 
 type LocForm = { name: string; code: string; address: string };
-type GateForm = { name: string; code: string; officerId: string; admissionsEnabled: boolean; particularsCheckEnabled: boolean; dailyAdmissionLimit: string | number };
+type GateForm = { name: string; code: string; groupName?: string; officerId: string; admissionsEnabled: boolean; particularsCheckEnabled: boolean; dailyAdmissionLimit: string | number };
 const EMPTY_LOC: LocForm = { name: '', code: '', address: '' };
 const EMPTY_GATE: GateForm = { name: '', code: '', officerId: '', admissionsEnabled: true, particularsCheckEnabled: true, dailyAdmissionLimit: '' };
 
@@ -22,6 +23,8 @@ export default function LocationsPage() {
 }
 
 function LocationsInner() {
+  const { brand } = useBrand();
+  const gOn = (brand as any)?.features?.globalRoles !== false;
   const me = getUser();
   const superAdmin = me?.role === 'SUPER_ADMIN';
   const params = useSearchParams();
@@ -34,7 +37,7 @@ function LocationsInner() {
   const [error, setError] = useState('');
   // Same overlay for add and edit
   const [locEditor, setLocEditor] = useState<{ mode: 'add' | 'edit'; id?: string; form: LocForm } | null>(null);
-  const [gateEditor, setGateEditor] = useState<{ mode: 'add' | 'edit'; locationId?: string; gateId?: string; locationName?: string; form: GateForm } | null>(null);
+  const [gateEditor, setGateEditor] = useState<{ mode: 'add' | 'edit'; locationId?: string; gateId?: string; locationName?: string; pointOf?: string; pointOfLabel?: string; grouped?: boolean; form: GateForm } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [removeOfficer, setRemoveOfficer] = useState<{ gateId: string; gateName: string; userId: string; fullName: string } | null>(null);
@@ -86,10 +89,10 @@ function LocationsInner() {
     if (!gateEditor) return;
     setSaving(true); setFormError('');
     const f = gateEditor.form;
-    const body = { name: f.name, code: f.code, admissionsEnabled: f.admissionsEnabled, particularsCheckEnabled: f.particularsCheckEnabled, dailyAdmissionLimit: f.dailyAdmissionLimit === '' ? null : Number(f.dailyAdmissionLimit) };
+    const body: any = { name: f.name, code: f.code, admissionsEnabled: f.admissionsEnabled, particularsCheckEnabled: f.particularsCheckEnabled, dailyAdmissionLimit: f.dailyAdmissionLimit === '' ? null : Number(f.dailyAdmissionLimit) };
     try {
-      if (gateEditor.mode === 'add') await api.addGate(gateEditor.locationId!, { ...body, officerId: f.officerId || undefined });
-      else await api.updateGate(gateEditor.gateId!, body);
+      if (gateEditor.mode === 'add') await api.addGate(gateEditor.locationId!, { ...body, officerId: f.officerId || undefined, pointOf: gateEditor.pointOf || undefined });
+      else await api.updateGate(gateEditor.gateId!, gateEditor.grouped ? { ...body, groupName: f.groupName || '' } : body);
       setGateEditor(null);
       load(true);
     } catch (err: any) { setFormError(err.message || 'Could not save gate'); } finally { setSaving(false); }
@@ -169,10 +172,14 @@ function LocationsInner() {
                 </div>
                 <div className="mt-3 space-y-1.5 border-l-2 border-emerald-100 pl-3">
                   {(loc.gates || []).length === 0 && <p className="text-xs text-slate-400">No gates yet</p>}
-                  {(loc.gates || []).map((g: any) => (
+                  {(loc.gates || []).map((g: any) => {
+                    const siblings = (loc.gates || []).filter((o: any) => o.sequence === g.sequence);
+                    const grouped = siblings.length > 1;
+                    const seqRank = Array.from(new Set((loc.gates || []).map((o: any) => o.sequence))).sort((a: any, b: any) => a - b).indexOf(g.sequence) + 1;
+                    return (
                     <div key={g.id} className="tile flex flex-wrap items-center gap-2 !py-2 text-sm" data-testid="gate-row">
                       <DoorOpen size={14} className="text-brand-500" />
-                      <span className="min-w-0 flex-1 font-medium text-slate-700">{g.sequence + 1}. {g.name}</span>
+                      <span className="min-w-0 flex-1 font-medium text-slate-700">{seqRank}. {grouped ? <><span className="text-slate-400">{g.groupName || siblings[0].name} · </span>{g.name}</> : g.name}</span>
                       <span className="font-mono text-[11px] text-slate-400">{g.code}</span>
                       <button type="button" title="Move earlier" disabled={g.sequence === 0 || locked} onClick={async () => { await api.reorderGate(g.id, Math.max(0, g.sequence - 1)); load(true); }} className="rounded-lg p-1 text-slate-500 hover:bg-white disabled:opacity-30"><ChevronUp size={14} /></button>
                       <button type="button" title="Move later" disabled={locked} onClick={async () => { await api.reorderGate(g.id, g.sequence + 1); load(true); }} className="rounded-lg p-1 text-slate-500 hover:bg-white disabled:opacity-30"><ChevronDown size={14} /></button>
@@ -182,14 +189,18 @@ function LocationsInner() {
                         title={locked ? 'Shared checkpoints are managed by the owning agency' : `Edit ${g.name}`}
                         aria-label={`Edit ${g.name}`}
                         data-testid="edit-gate"
-                        onClick={() => { setFormError(''); setGateEditor({ mode: 'edit', gateId: g.id, locationName: loc.name, form: { name: g.name || '', code: g.code || '', officerId: '', admissionsEnabled: g.admissionsEnabled ?? true, particularsCheckEnabled: g.particularsCheckEnabled ?? true, dailyAdmissionLimit: g.dailyAdmissionLimit ?? '' } }); }}
+                        onClick={() => { setFormError(''); setGateEditor({ mode: 'edit', gateId: g.id, locationName: loc.name, grouped, form: { name: g.name || '', code: g.code || '', groupName: g.groupName || '', officerId: '', admissionsEnabled: g.admissionsEnabled ?? true, particularsCheckEnabled: g.particularsCheckEnabled ?? true, dailyAdmissionLimit: g.dailyAdmissionLimit ?? '' } }); }}
                         className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-brand-700 disabled:opacity-30"
                       >
                         <Pencil size={14} />
                       </button>
+                      <button type="button" disabled={locked} title="Add entry point (same checkpoint)" aria-label={`Add entry point to ${g.groupName || g.name}`} data-testid="add-point" onClick={() => { setFormError(''); setGateEditor({ mode: 'add', locationId: loc.id, locationName: loc.name, pointOf: g.id, pointOfLabel: g.groupName || g.name, form: { ...EMPTY_GATE } }); }} className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-brand-700 disabled:opacity-30"><Plus size={14} /></button>
+                      {grouped && (
+                        <button type="button" disabled={locked} title="Remove this entry point" aria-label={`Remove ${g.name}`} data-testid="remove-point" onClick={async () => { if (!window.confirm(`Remove entry point ${g.name}? Its history is kept.`)) return; try { await api.removeGatePoint(g.id); load(true); } catch (err: any) { window.alert(err.message || 'Could not remove'); } }} className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-rose-700 disabled:opacity-30"><Minus size={14} /></button>
+                      )}
                       <select aria-label={`Assign officer to ${g.name}`} title={locked ? 'Shared site: you can assign your own gate officers' : undefined} className="input !w-full !py-1.5 text-xs sm:!w-auto" value="" onChange={async (e) => { const userId = e.target.value; if (!userId) return; try { await api.assignGateOfficer(g.id, userId); await load(true); } catch (err: any) { window.alert(err.message || 'Could not assign that officer'); } }}>
                         <option value="">Assign gate officer…</option>
-                        {officers.filter((o: any) => !(g.assignments || []).some((a: any) => a.user?.id === o.id) && (!locked || o.role === 'GATE')).map((o: any) => <option key={o.id} value={o.id}>{o.fullName}{o.role === 'GLOBAL_GATE' ? ' (Super gate)' : ''}</option>)}
+                        {officers.filter((o: any) => (gOn || o.role !== 'GLOBAL_GATE') && !(g.assignments || []).some((a: any) => a.user?.id === o.id) && (!locked || o.role === 'GATE')).map((o: any) => <option key={o.id} value={o.id}>{o.fullName}{o.role === 'GLOBAL_GATE' ? ' (Super gate)' : ''}</option>)}
                       </select>
                       <div className="w-full space-y-1.5 pl-6">
                         <p className="text-[11px] font-semibold tracking-wide text-slate-600">Gate Officers currently assigned</p>
@@ -217,7 +228,8 @@ function LocationsInner() {
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 <button
                   disabled={locked}
@@ -259,16 +271,20 @@ function LocationsInner() {
       <SleekOverlay
         open={!!gateEditor}
         onClose={() => !saving && setGateEditor(null)}
-        title={gateEditor?.mode === 'edit' ? 'Edit gate / checkpoint' : 'New gate / checkpoint'}
-        subtitle={gateEditor?.locationName}
+        title={gateEditor?.mode === 'edit' ? 'Edit gate / checkpoint' : gateEditor?.pointOf ? 'New entry point' : 'New gate / checkpoint'}
+        subtitle={gateEditor?.pointOf ? `${gateEditor.pointOfLabel} · same checkpoint` : gateEditor?.locationName}
         icon={<Settings2 size={20} />}
       >
         {gateEditor && (
           <form onSubmit={saveGate} className="space-y-2.5" data-testid="gate-form">
             <div className="grid grid-cols-2 gap-2">
-              <label className="block"><span className="label">Gate name</span><input value={gateEditor.form.name} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, name: e.target.value } })} className="input" required /></label>
-              <label className="block"><span className="label">Gate code</span><input value={gateEditor.form.code} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, code: e.target.value } })} className="input" required /></label>
+              <label className="block"><span className="label">{gateEditor.pointOf ? "Entry point name" : "Gate name"}</span><input value={gateEditor.form.name} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, name: e.target.value } })} className="input" required /></label>
+              <label className="block"><span className="label">Gate code</span><input value={gateEditor.form.code} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, code: e.target.value } })} className="input" required={!gateEditor.pointOf} placeholder={gateEditor.pointOf ? 'Auto' : undefined} /></label>
             </div>
+            {gateEditor.pointOf && <p className="text-[11px] text-slate-500">e.g. North Gate. Clearing here counts for {gateEditor.pointOfLabel}.</p>}
+            {gateEditor.mode === 'edit' && gateEditor.grouped && (
+              <label className="block"><span className="label">Gate name (all entry points)</span><input value={gateEditor.form.groupName || ''} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, groupName: e.target.value } })} className="input" placeholder="e.g. Main Gate" /></label>
+            )}
             {gateEditor.mode === 'add' && (
               <select className="input" value={gateEditor.form.officerId} onChange={(e) => setGateEditor({ ...gateEditor, form: { ...gateEditor.form, officerId: e.target.value } })}>
                 <option value="">Assign officer now (optional)</option>

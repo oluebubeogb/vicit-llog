@@ -79,6 +79,12 @@ export class GateController {
     return { imagePath: `/visitors/particulars/${filename}` };
   }
 
+  @Post('visitors/:id/mark-exited')
+  @ApiOperation({ summary: 'v32: mark a guest exited by hand (forgot to scan out)' })
+  markExited(@Param('id') id: string, @Body() body: any, @CurrentUser() user: any) {
+    return this.gateService.markExited(id, user, body || {});
+  }
+
   @Get('lookup')
   @ApiOperation({ summary: 'Lookup visitor by passphrase or QR payload' })
   lookup(@Query('code') code: string, @CurrentUser() user: any, @Query('atGateId') atGateId?: string) {
@@ -110,6 +116,12 @@ export class GateController {
   @UseInterceptors(FileInterceptor('photo', { storage: memoryStorage(), limits: { fileSize: 6 * 1024 * 1024 } }))
   gatePhoto(@Param('visitorId') visitorId: string, @UploadedFile() file: Express.Multer.File, @CurrentUser() user: any) {
     return this.gateService.uploadGatePhoto(visitorId, file, user);
+  }
+
+  @Patch('invites/:inviteId/comment')
+  @ApiOperation({ summary: 'Save the gate comment on a visit' })
+  gateComment(@Param('inviteId') inviteId: string, @Body() body: { comment?: string }, @CurrentUser() user: any) {
+    return this.gateService.saveGateComment(inviteId, user, String(body?.comment || ''));
   }
 
   @Post('identity-request')

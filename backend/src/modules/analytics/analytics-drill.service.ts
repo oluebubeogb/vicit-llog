@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { Response } from 'express';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { inviteHostBucket, inviteHostName, inviteHostWhere } from '../../common/utils/invite-host';
 
 /** Panels show the newest 100 records; CSV export is capped to protect the server. */
 export const DRILL_PAGE_LIMIT = 100;
@@ -121,7 +122,7 @@ export class AnalyticsDrillService {
     if (f.status && !['arrived', 'exited', 'denied', 'activeNow'].includes(metric)) where.status = f.status;
     if (f.category) where.invite.category = f.category;
     if (f.purpose) where.invite.purpose = f.purpose;
-    if (f.hostId) where.invite.hostId = f.hostId;
+    if (f.hostId) Object.assign(where.invite, inviteHostWhere(f.hostId));
     if (f.locationId) where.invite.locationId = f.locationId === 'none' ? null : f.locationId;
     if (f.gateId) where.gateId = f.gateId === 'none' ? null : f.gateId;
     if (f.officerId && f.officerId !== 'none') {
@@ -220,6 +221,9 @@ export class AnalyticsDrillService {
         expectedAt: true,
         locationId: true,
         createdAt: true,
+        hostName: true,
+        hostPhone: true,
+        hostOffice: true,
         host: { select: { id: true, fullName: true, email: true } },
       },
     },
@@ -255,7 +259,7 @@ export class AnalyticsDrillService {
     if (f.metric === 'approvals') where.approvedById = { not: null };
     if (f.category) where.category = f.category;
     if (f.inviteStatus) where.status = f.inviteStatus;
-    if (f.hostId) where.hostId = f.hostId;
+    if (f.hostId) Object.assign(where, inviteHostWhere(f.hostId));
     return where;
   }
 
@@ -311,7 +315,7 @@ export class AnalyticsDrillService {
           entryById: true,
           enteredAt: true,
           exitedAt: true,
-          invite: { select: { locationId: true, host: { select: { id: true, fullName: true } } } },
+          invite: { select: { locationId: true, hostName: true, hostOffice: true, host: { select: { id: true, fullName: true, portfolio: true } } } },
         },
         take: 5000,
       }),
@@ -356,7 +360,7 @@ export class AnalyticsDrillService {
       locations: tally(rows.map((r) => [r.invite?.locationId || 'none', r.invite?.locationId ? L.loc.get(r.invite.locationId) || 'Location' : 'No location'] as [string, string])),
       gates: tally(rows.map((r) => [r.gateId || 'none', r.gateId ? L.gate.get(r.gateId) || 'Gate' : 'No gate'] as [string, string])),
       officers: tally(rows.filter((r) => r.entryById).map((r) => [r.entryById as string, L.user.get(r.entryById as string) || 'Officer'] as [string, string])),
-      hosts: tally(rows.filter((r) => r.invite?.host).map((r) => [r.invite!.host!.id, r.invite!.host!.fullName] as [string, string])),
+      hosts: tally(rows.map((r) => inviteHostBucket(r.invite)).filter(Boolean).map((h) => [h!.id, h!.name] as [string, string])),
       statuses: tally(rows.map((r) => [r.status, STATUS_LABEL[r.status] || r.status] as [string, string])),
       durations: durations.filter((d) => d.count > 0),
       hours: hours.filter((h) => h.count > 0).sort((a, b) => b.count - a.count).slice(0, 8),
@@ -413,7 +417,7 @@ export class AnalyticsDrillService {
         i.purpose,
         i.category === 'PERSONAL' ? 'Personal' : 'Official',
         i.status,
-        i.host?.fullName,
+        inviteHostName(i),
         i.guestCount,
         MODE_LABEL[i.expectedMode] || i.expectedMode || '',
         i.expectedAt,
@@ -458,7 +462,7 @@ export class AnalyticsDrillService {
         STATUS_LABEL[v.status] || v.status,
         v.invite?.purpose,
         v.invite?.category === 'PERSONAL' ? 'Personal' : 'Official',
-        v.invite?.host?.fullName,
+        inviteHostName(v.invite),
         v.locationName,
         v.gateName,
         v.entryMode ? MODE_LABEL[v.entryMode] : v.invite?.expectedMode ? MODE_LABEL[v.invite.expectedMode] : '',

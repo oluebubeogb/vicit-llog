@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import * as fs from 'fs';
 import * as path from 'path';
+import { inviteHostName } from '../../common/utils/invite-host';
 
 function naturalDate(d?: Date | null) {
   if (!d) return '';
@@ -49,6 +50,9 @@ export class ReportsService {
             purpose: true,
             category: true,
             passphrase: true,
+            hostName: true,
+            hostPhone: true,
+            hostOffice: true,
             host: { select: { fullName: true, email: true } },
           },
         },
@@ -78,7 +82,7 @@ export class ReportsService {
       status: (v) => v.status,
       purpose: (v) => `"${(v.invite?.purpose || '').replace(/"/g, '""')}"`,
       category: (v) => v.invite?.category || '',
-      host: (v) => `"${v.invite?.host?.fullName || ''}"`,
+      host: (v) => `"${(inviteHostName(v.invite) || '').replace(/"/g, '""')}"`,
       // display label (stored enum stays PEDESTRIAN / MOTORCYCLE / VEHICLE)
       entryMode: (v) => ({ PEDESTRIAN: 'On foot', MOTORCYCLE: 'Motorcycle', VEHICLE: 'Vehicle' } as Record<string, string>)[v.entryMode] || v.entryMode || '',
       enteredAt: (v) => naturalDate(v.enteredAt),

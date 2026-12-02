@@ -1,3 +1,4 @@
+import { loadFeatures } from '../../common/features';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { GatePassProtocol, VisitStatus } from '@prisma/client';
 import * as fs from 'fs';
@@ -16,12 +17,20 @@ export const CR80_PT = { width: (85.6 * 72) / 25.4, height: (54 * 72) / 25.4 };
 
 const OPERATOR_ROLES = ['GATE', 'GLOBAL_GATE', 'SUPER_ADMIN', 'ADMIN'];
 const GLOBAL_ROLES = ['SUPER_ADMIN', 'GLOBAL_GATE'];
-const PROTOCOLS: GatePassProtocol[] = ['PLAIN_TAGS', 'PRINTED_PASS', 'NONE'];
+const PROTOCOLS: GatePassProtocol[] = ['PLAIN_TAGS', 'PRINTED_PASS', 'NONE', 'RFID_TAGS'];
 export const PROTOCOL_LABEL: Record<GatePassProtocol, string> = {
   PLAIN_TAGS: 'Option 1 · Plain tags at each gate',
   PRINTED_PASS: 'Option 2 · Printed pass from Gate 1',
   NONE: 'Option 3 · No cards',
+  RFID_TAGS: 'Option 4 · RFID cards',
 };
+
+/** v32: MIFARE UID as typed by a USB keyboard reader (hex or decimal). Upper-case, separators removed. */
+export function normalizeRfid(raw: unknown): string | null {
+  const v = String(raw ?? '').trim().replace(/[\s:\-]/g, '').toUpperCase();
+  return /^[0-9A-F]{4,32}$/.test(v) ? v : null;
+}
+
 
 type PassCard = {
   visitorId: string;
@@ -33,6 +42,7 @@ type PassCard = {
   photoPath: string | null;
   photoFile: string | null;
   hostName: string;
+  badgeNo: string;
   subline: string;
   destination: string;
   validUntil: string;
@@ -54,7 +64,8 @@ export class GatePassService {
   async setProtocol(actor: any, value: string) {
     if (actor?.role !== 'SUPER_ADMIN') throw new ForbiddenException('Only the Super Admin can change the gate pass protocol');
     const next = String(value || '').toUpperCase() as GatePassProtocol;
-    if (!PROTOCOLS.includes(next)) throw new BadRequestException('Choose PLAIN_TAGS, PRINTED_PASS or NONE');
+    if (!PROTOCOLS.includes(next)) throw new BadRequestException('Choose PLAIN_TAGS, PRINTED_PASS, RFID_TAGS or NONE');
+    if (next === 'RFID_TAGS' && !(await loadFeatures(this.prisma)).rfid) throw new BadRequestException('RFID badges are switched off (Branding & settings → Features)');
     const before = await this.protocol();
     await this.prisma.platformSettings.update({ where: { id: 'platform' }, data: { gatePassProtocol: next } });
     const outstanding = await this.prisma.gatePassItem.count({ where: { status: 'ISSUED' } });
@@ -87,7 +98,9 @@ export class GatePassService {
   private async loadGate(gateId: string) {
     const gate = await this.prisma.gate.findFirst({ where: { id: gateId }, include: { location: true, assignments: { select: { userId: true } } } });
     if (!gate) throw new NotFoundException('Gate not found');
-    return gate;
+    // v32: officers at any entry point of the same gate (same site + sequence) may collect its items.
+    const siblings = await this.prisma.gate.findMany({ where: { locationId: gate.locationId, sequence: gate.sequence, id: { not: gate.id } }, select: { assignments: { select: { userId: true } } } });
+    return { ...gate, assignments: [...gate.assignments, ...siblings.flatMap((g) => g.assignments)] };
   }
 
   /** Same people who may record a checkpoint at this gate may issue / collect its tags and passes. */
@@ -173,7 +186,7 @@ export class GatePassService {
     const rows = await this.prisma.gatePassItem.findMany({
       where: { visitorId: { in: visitorIds } },
       orderBy: { issuedAt: 'asc' },
-      include: { gate: { select: { id: true, name: true, sequence: true, locationId: true } } },
+      include: { gate: { select: { id: true, name: true, sequence: true, locationId: true, groupName: true } } },
     });
     const userIds = [...new Set(rows.flatMap((r) => [r.issuedById, r.closedById]).filter(Boolean) as string[])];
     const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fullName: true } }) : [];
@@ -188,39 +201,57 @@ export class GatePassService {
   }
 
   /** Exit at a gate is blocked while a tag / pass issued there is still out (any protocol). */
-  async assertNoOpenItems(visitorId: string, gateId?: string | null) {
+  async assertNoOpenItems(visitorId: string, gateId?: string | string[] | null) {
     const open = await this.prisma.gatePassItem.findMany({
-      where: { visitorId, status: 'ISSUED', ...(gateId ? { gateId } : {}) },
+      where: { visitorId, status: 'ISSUED', ...this.gateFilter(gateId) },
       include: { gate: { select: { name: true } } },
     });
     if (!open.length) return;
     const first = open[0];
-    const what = first.kind === 'PASS' ? 'printed pass' : `tag${first.tagNumber ? ` ${first.tagNumber}` : ''}`;
+    const what = first.kind === 'PASS' ? 'printed pass' : first.kind === 'RFID' ? `RFID card${first.tagNumber ? ` ${first.tagNumber}` : ''}` : `tag${first.tagNumber ? ` ${first.tagNumber}` : ''}`;
     throw new BadRequestException(`Collect the ${what} issued at ${first.gate?.name || 'this gate'} first — mark it returned or lost before exit.`);
   }
 
-  async hasOpenItems(visitorId: string, gateId?: string | null) {
-    return (await this.prisma.gatePassItem.count({ where: { visitorId, status: 'ISSUED', ...(gateId ? { gateId } : {}) } })) > 0;
+  async hasOpenItems(visitorId: string, gateId?: string | string[] | null) {
+    return (await this.prisma.gatePassItem.count({ where: { visitorId, status: 'ISSUED', ...this.gateFilter(gateId) } })) > 0;
   }
 
-  async issue(actor: any, body: { visitorId?: string; gateId?: string; tagNumber?: string; destination?: string }) {
+  private gateFilter(gateId?: string | string[] | null) {
+    if (Array.isArray(gateId)) return gateId.length ? { gateId: { in: gateId } } : {};
+    return gateId ? { gateId } : {};
+  }
+
+  /** v32: the visit an RFID card is out on (tap at a checkpoint or exit = like a QR scan). */
+  async issuedByRfid(raw: unknown) {
+    const uid = normalizeRfid(raw);
+    if (!uid) return null;
+    return this.prisma.gatePassItem.findFirst({ where: { rfidUid: uid, status: 'ISSUED' }, select: { id: true, visitorId: true, rfidUid: true } });
+  }
+
+  async issue(actor: any, body: { visitorId?: string; gateId?: string; tagNumber?: string; destination?: string; rfidUid?: string }) {
     const protocol = await this.protocol();
     if (protocol === 'NONE') throw new BadRequestException('No tags or passes are issued under the current gate pass protocol (Option 3)');
-    const kind = protocol === 'PLAIN_TAGS' ? 'TAG' : 'PASS';
+    const kind = protocol === 'PLAIN_TAGS' ? 'TAG' : protocol === 'RFID_TAGS' ? 'RFID' : 'PASS';
+    const rfidUid = kind === 'RFID' ? normalizeRfid(body.rfidUid) : null;
+    if (kind === 'RFID' && !rfidUid) throw new BadRequestException('Tap the RFID card on the reader');
     const visitor = await this.loadVisitor(String(body.visitorId || ''));
     let gate: any = body.gateId ? await this.loadGate(String(body.gateId)) : null;
-    if (kind === 'PASS' && !gate) gate = await this.firstGateFor(visitor, { actor });
+    if ((kind === 'PASS' || kind === 'RFID') && !gate) gate = await this.firstGateFor(visitor, { actor });
     if (!gate) throw new BadRequestException('Choose the checkpoint first');
     this.assertOperator(actor, visitor, gate);
     this.assertOpenVisit(visitor);
-    if (kind === 'PASS' && !visitor.photoPath) throw new BadRequestException('Capture or confirm the guest photo before printing a pass');
+    if ((kind === 'PASS' || kind === 'RFID') && !visitor.photoPath) throw new BadRequestException(kind === 'RFID' ? 'Take the guest photo before issuing a card' : 'Capture or confirm the guest photo before printing a pass');
+    if (rfidUid) {
+      const out = await this.prisma.gatePassItem.findFirst({ where: { rfidUid, status: 'ISSUED', visitorId: { not: visitor.id } }, include: { visitor: { select: { fullName: true } } } });
+      if (out) throw new BadRequestException(`This card is still out with ${out.visitor.fullName} — collect it first`);
+    }
     const tagNumber = body.tagNumber ? String(body.tagNumber).trim().slice(0, 60) : null;
     const destination = body.destination !== undefined ? String(body.destination || '').trim().slice(0, 300) || null : undefined;
     const existing = await this.prisma.gatePassItem.findFirst({ where: { visitorId: visitor.id, gateId: gate.id, kind, status: 'ISSUED' } });
     if (existing) {
       const updated = await this.prisma.gatePassItem.update({
         where: { id: existing.id },
-        data: { ...(tagNumber !== null ? { tagNumber } : {}), ...(destination !== undefined ? { destination } : {}) },
+        data: { ...(tagNumber !== null ? { tagNumber } : {}), ...(destination !== undefined ? { destination } : {}), ...(rfidUid ? { rfidUid } : {}) },
       });
       return updated;
     }
@@ -232,12 +263,13 @@ export class GatePassService {
         gateVisitId: lastEntry?.id || null,
         kind,
         tagNumber,
-        destination: destination ?? (kind === 'PASS' ? this.passDestination(visitor, gate.location?.name) : null),
+        rfidUid,
+        destination: destination ?? (kind !== 'TAG' ? this.passDestination(visitor, gate.location?.name) : null),
         issuedById: actor.id,
       },
     });
-    await this.audit.log({ action: kind === 'TAG' ? 'TAG_ISSUED' : 'PASS_ISSUED', entity: 'Visitor', entityId: visitor.id, userId: actor.id, details: { itemId: item.id, gateId: gate.id, gateName: gate.name, tagNumber, destination: item.destination, guest: visitor.fullName } });
-    await this.hostEvents.visitorEvent(visitor.id, { type: `${kind}_ISSUED`, title: kind === 'TAG' ? 'Visitor tag issued' : 'Visitor pass issued', body: `${visitor.fullName} was given a ${kind === 'TAG' ? 'tag' : 'pass'}${tagNumber ? ` (${tagNumber})` : ''} at ${gate.name}.`, meta: { gateId: gate.id, itemId: item.id } });
+    await this.audit.log({ action: `${kind}_ISSUED`, entity: 'Visitor', entityId: visitor.id, userId: actor.id, details: { itemId: item.id, gateId: gate.id, gateName: gate.name, tagNumber, destination: item.destination, guest: visitor.fullName } });
+    await this.hostEvents.visitorEvent(visitor.id, { type: `${kind}_ISSUED`, title: kind === 'TAG' ? 'Visitor tag issued' : kind === 'RFID' ? 'Visitor badge issued' : 'Visitor pass issued', body: `${visitor.fullName} was given a ${kind === 'TAG' ? 'tag' : kind === 'RFID' ? 'badge (RFID card)' : 'pass'}${tagNumber ? ` (${tagNumber})` : ''} at ${gate.name}.`, meta: { gateId: gate.id, itemId: item.id } });
     return item;
   }
 
@@ -257,7 +289,7 @@ export class GatePassService {
       data: { status, lostReason: status === 'LOST' ? reason.slice(0, 500) : null, closedById: actor.id, closedAt: new Date() },
     });
     await this.audit.log({ action: `${item.kind}_${status}`, entity: 'Visitor', entityId: item.visitorId, userId: actor.id, details: { itemId: id, gateId: item.gateId, gateName: gate.name, tagNumber: item.tagNumber, reason: status === 'LOST' ? reason : undefined, guest: visitor.fullName } });
-    const word = item.kind === 'TAG' ? 'tag' : 'pass';
+    const word = item.kind === 'TAG' ? 'tag' : item.kind === 'RFID' ? 'badge' : 'pass';
     await this.hostEvents.visitorEvent(item.visitorId, {
       type: `${item.kind}_${status}`,
       title: status === 'LOST' ? `Visitor ${word} reported lost` : `Visitor ${word} returned`,
@@ -290,6 +322,7 @@ export class GatePassService {
       count: rows.length,
       tags: rows.filter((r) => r.kind === 'TAG').length,
       passes: rows.filter((r) => r.kind === 'PASS').length,
+      rfid: rows.filter((r) => r.kind === 'RFID').length,
       items: rows.map((r) => ({ ...r, issuedByName: name.get(r.issuedById) || null })),
     };
   }
@@ -352,8 +385,9 @@ export class GatePassService {
       logoUrl: org?.logoUrl || null,
       photoPath: visitor.photoPath || null,
       photoFile: this.photoFile(visitor.photoPath),
-      hostName: visitor.invite.host?.fullName || '',
-      subline: visitor.invite.host?.portfolio || org?.name || '',
+      hostName: visitor.invite.hostName || visitor.invite.host?.fullName || '',
+      badgeNo: item ? (item.tagNumber || (item.rfidUid ? `RF-${String(item.rfidUid).slice(-6)}` : `B-${String(item.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`)) : '',
+      subline: visitor.invite.hostName ? (visitor.invite.hostOffice || org?.name || '') : visitor.invite.host?.portfolio || org?.name || '',
       destination: item?.destination || this.passDestination(visitor, gateName),
       validUntil: valid.iso,
       validUntilLabel: valid.label,
@@ -371,7 +405,7 @@ export class GatePassService {
       const visitor = await this.loadVisitor(id);
       const gate = await this.firstGateFor(visitor, { actor });
       this.assertOperator(actor, visitor, null);
-      const item = gate ? await this.prisma.gatePassItem.findFirst({ where: { visitorId: id, gateId: gate.id, kind: 'PASS' }, orderBy: { issuedAt: 'desc' } }) : null;
+      const item = gate ? await this.prisma.gatePassItem.findFirst({ where: { visitorId: id, OR: [{ gateId: gate.id, kind: 'PASS' }, { kind: 'RFID', status: 'ISSUED' }] }, orderBy: { issuedAt: 'desc' } }) : null;
       const card = await this.cardFor(visitor, item, gate?.location?.name);
       const { photoFile, logoPath, ...rest } = card;
       out.push({ ...rest, gateId: gate?.id || null, gateName: gate?.name || null, item, qrDataUrl: await QRCode.toDataURL(card.qrPayload, { ...QR_RENDER_OPTIONS, type: 'image/png' }), canPrint: !!visitor.photoPath && !['EXITED', 'DENIED', 'CANCELLED'].includes(visitor.status) });
@@ -382,7 +416,8 @@ export class GatePassService {
   /** Bulk / single pass PDF: one CR80 page per guest. Issues the PASS item at Gate 1 when missing. */
   async pdf(actor: any, body: { visitorIds?: string[]; mode?: string; destination?: string }) {
     const protocol = await this.protocol();
-    if (protocol !== 'PRINTED_PASS') throw new BadRequestException('Printed passes are only used under Option 2 (printed pass)');
+    if (protocol !== 'PRINTED_PASS' && protocol !== 'RFID_TAGS') throw new BadRequestException('Printed passes are only used under Option 2 (printed pass) or Option 4 (RFID badge)');
+    const kind = protocol === 'RFID_TAGS' ? 'RFID' : 'PASS';
     const ids = [...new Set((body.visitorIds || []).map(String))].slice(0, 200);
     if (!ids.length) throw new BadRequestException('Choose at least one guest');
     const mode = body.mode === 'download' ? 'download' : 'print';
@@ -394,7 +429,8 @@ export class GatePassService {
       this.assertOperator(actor, visitor, gate);
       this.assertOpenVisit(visitor);
       if (!visitor.photoPath) throw new BadRequestException(`${visitor.fullName} has no photo yet — capture it before printing a pass`);
-      let item = await this.prisma.gatePassItem.findFirst({ where: { visitorId: id, gateId: gate.id, kind: 'PASS', status: 'ISSUED' } });
+      let item = await this.prisma.gatePassItem.findFirst({ where: { visitorId: id, kind, status: 'ISSUED', ...(kind === 'PASS' ? { gateId: gate.id } : {}) } });
+      if (!item && kind === 'RFID') throw new BadRequestException(`Tap ${visitor.fullName}'s RFID card first, then print the badge on it`);
       if (!item) item = await this.issue(actor, { visitorId: id, gateId: gate.id, destination: ids.length === 1 ? body.destination : undefined });
       else if (ids.length === 1 && body.destination !== undefined) item = await this.issue(actor, { visitorId: id, gateId: gate.id, destination: body.destination });
       await this.prisma.gatePassItem.update({ where: { id: item.id }, data: { printCount: { increment: 1 }, lastPrintedAt: new Date() } });
@@ -507,11 +543,12 @@ export class GatePassService {
       const qr = await QRCode.toBuffer(c.qrPayload, { ...QR_RENDER_OPTIONS, type: 'png', margin: 2, color: { dark: '#0b1530', light: '#ffffff' } });
       doc.image(qr, qx, qy, { width: qrSize, height: qrSize });
       doc.fillColor(MUTED).font('Courier-Bold').fontSize(5.2).text(c.passphrase, rx, qy + qrSize - 6, { width: qx - rx - 4, lineBreak: false });
+      if (c.badgeNo) doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(5.6).text(`Badge ${c.badgeNo}`, rx, qy + qrSize - 14, { width: qx - rx - 4, lineBreak: false });
 
       // Footer (kept from v22)
       doc.rect(0, H - 11, W, 11).fill('#f3f5f9');
       doc.rect(0, H - 11, W, 0.6).fill(this.tint(accent, 0.3));
-      doc.fillColor('#475569').font('Helvetica').fontSize(4.6).text('Return this pass at exit · Scan at every gate', 10, H - 7.4, { width: W / 2, lineBreak: false });
+      doc.fillColor('#475569').font('Helvetica').fontSize(4.6).text('Wear inside · Return at exit · Scan at every gate', 10, H - 7.4, { width: W / 2, lineBreak: false });
       doc.fillColor('#94a3b8').font('Helvetica').fontSize(4.4).text("Powered by CISTECH's Vicit 1.0.1", W / 2, H - 7.4, { width: W / 2 - 10, align: 'right', lineBreak: false });
     }
     doc.end();

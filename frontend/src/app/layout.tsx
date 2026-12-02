@@ -5,7 +5,9 @@ import BrandProvider from '@/components/BrandProvider';
 import SplashScreen from '@/components/SplashScreen';
 import BackgroundArt from '@/components/BackgroundArt';
 import PushRegister from '@/components/PushRegister';
-import RingOverlay from '@/components/RingOverlay';
+import RingOverlayGate from '@/components/RingOverlayGate';
+import OfflineBanner from '@/components/OfflineBanner';
+import TopStripe from '@/components/TopStripe';
 import DocumentTitle from '@/components/DocumentTitle';
 import DispatchNotice from '@/components/DispatchNotice';
 import { APP_VERSION, BRAND_BOOT_SCRIPT } from '@/lib/brand';
@@ -43,10 +45,10 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
   icons: {
     icon: [
-      { url: '/icon-192.png?v=1.0.1-v31', sizes: '192x192', type: 'image/png' },
-      { url: '/icon-512.png?v=1.0.1-v31', sizes: '512x512', type: 'image/png' },
+      { url: '/icon-192.png?v=1.0.1-v36', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png?v=1.0.1-v36', sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/apple-touch-icon.png?v=1.0.1-v31',
+    apple: '/apple-touch-icon.png?v=1.0.1-v36',
   },
 };
 
@@ -74,10 +76,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <BrandProvider>
           <BackgroundArt />
           <SplashScreen />
+          <TopStripe />
           <AppShell>{children}</AppShell>
+          <OfflineBanner />
           <PushRegister />
           <DocumentTitle />
-          <RingOverlay />
+          <RingOverlayGate />
           <DispatchNotice />
         </BrandProvider>
         <script

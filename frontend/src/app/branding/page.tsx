@@ -2,6 +2,8 @@
 
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { api, getUser } from '@/lib/api';
+import StripeEditor from '@/components/StripeEditor';
+import FeatureSettings from '@/components/FeatureSettings';
 import {
   Bell,
   Check,
@@ -534,6 +536,8 @@ export default function BrandingPage() {
         </div>
       </form>
 
+      <StripeEditor />
+      {viewer?.role === 'SUPER_ADMIN' && <FeatureSettings />}
       {viewer?.role === 'SUPER_ADMIN' && <SignInSettings />}
     </div>
   );

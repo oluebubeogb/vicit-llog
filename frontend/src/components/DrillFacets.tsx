@@ -1,4 +1,5 @@
 'use client';
+import { inviteHostName } from '@/lib/inviteHost';
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -6,6 +7,7 @@ import Avatar from '@/components/ui/Avatar';
 import StatusPill from '@/components/ui/StatusPill';
 import { Empty } from '@/components/ui/Bits';
 import { fmtDate, photoUrl, relTime } from '@/lib/format';
+import { checkOfficer } from '@/lib/gateOfficers';
 
 type FacetRow = { id: string | number; label: string; count: number };
 
@@ -128,12 +130,12 @@ export function PlatformDrill({
         </div>
         <dl className="grid grid-cols-2 gap-2 text-xs">
           {[
-            ['Host', detail.invite?.host?.fullName],
+            ['Host', inviteHostName(detail.invite)],
             ['Location', detail.locationName],
             ['Gate', detail.gateName],
             ['Officer', detail.entryByName],
-            ['In', detail.enteredAt && fmtDate(detail.enteredAt)],
-            ['Out', detail.exitedAt && fmtDate(detail.exitedAt)],
+            ['In', detail.enteredAt && `${fmtDate(detail.enteredAt)}${checkOfficer(detail, 'in') ? ` by ${checkOfficer(detail, 'in')}` : ''}`],
+            ['Out', detail.exitedAt && `${fmtDate(detail.exitedAt)}${checkOfficer(detail, 'out') ? ` by ${checkOfficer(detail, 'out')}` : ''}`],
             ['Phone', detail.phone],
             ['Email', detail.email],
           ].filter(([, v]) => v).map(([k, v]) => (
@@ -172,7 +174,7 @@ export function PlatformDrill({
               <Avatar name={row.fullName || row.purpose || 'Invite'} src={photoUrl(row.photoPath)} size={34} />
               <span className="min-w-0 flex-1">
                 <b className="block truncate text-sm">{row.fullName || row.purpose || 'Invite'}</b>
-                <span className="block truncate text-[11px] text-slate-500">{[row.invite?.host?.fullName || row.host?.fullName, row.locationName, relTime(row.enteredAt || row.createdAt)].filter(Boolean).join(' · ')}</span>
+                <span className="block truncate text-[11px] text-slate-500">{[inviteHostName(row.invite) || row.host?.fullName, row.locationName, relTime(row.enteredAt || row.createdAt)].filter(Boolean).join(' · ')}</span>
               </span>
               <StatusPill status={row.status} />
             </button>

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { dayDateFromKey, localDayKey, attendanceTimeZone } from '../../common/utils/attendance-day';
 import { roleLabel } from '../../common/utils/role-labels';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { inviteHostBucket } from '../../common/utils/invite-host';
 
 @Injectable()
 export class AnalyticsService {
@@ -81,6 +82,8 @@ export class AnalyticsService {
               locationId: true,
               organisationId: true,
               organisation: { select: { id: true, name: true, code: true } },
+              hostName: true,
+              hostOffice: true,
               host: { select: { id: true, fullName: true, portfolio: true } },
             },
           },
@@ -220,9 +223,9 @@ export class AnalyticsService {
 
     const hostMap = new Map<string, { id: string; name: string; portfolio?: string | null; count: number; onSite: number }>();
     for (const v of cur.registered) {
-      const h = v.invite?.host;
+      const h = inviteHostBucket(v.invite);
       if (!h) continue;
-      const e = hostMap.get(h.id) || { id: h.id, name: h.fullName, portfolio: h.portfolio, count: 0, onSite: 0 };
+      const e = hostMap.get(h.id) || { id: h.id, name: h.name, portfolio: h.portfolio, count: 0, onSite: 0 };
       e.count++;
       if (v.status === 'ARRIVED') e.onSite++;
       hostMap.set(h.id, e);

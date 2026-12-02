@@ -1,15 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, IdCard, Loader2, Tag, Ban } from 'lucide-react';
+import { Check, IdCard, Loader2, Tag, Ban, Nfc } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useBrand } from '@/components/BrandProvider';
 import { PROTOCOL_OPTIONS, type GatePassProtocol } from '@/components/GatePass';
 
-const ICON: Record<GatePassProtocol, any> = { PLAIN_TAGS: Tag, PRINTED_PASS: IdCard, NONE: Ban };
+const ICON: Record<GatePassProtocol, any> = { PLAIN_TAGS: Tag, PRINTED_PASS: IdCard, NONE: Ban, RFID_TAGS: Nfc };
 
 /** Gate pass protocol (one platform-wide choice; Super Admin edits, others read).
  *  `bare` drops the card + heading so it can sit inside a Branding <Section>. */
 export default function GatePassProtocolSetting({ editable, bare = false }: { editable: boolean; bare?: boolean }) {
+  const { brand } = useBrand();
+  const rfidOn = (brand as any)?.features?.rfid === true;
   const [current, setCurrent] = useState<GatePassProtocol | null>(null);
   const [pick, setPick] = useState<GatePassProtocol | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,7 +40,7 @@ export default function GatePassProtocolSetting({ editable, bare = false }: { ed
       </div>
       {!current ? <div className="flex justify-center py-6"><Loader2 className="animate-spin text-slate-400" /></div> : (
         <div className="grid gap-2 md:grid-cols-3" role="radiogroup" aria-label="Gate pass protocol">
-          {PROTOCOL_OPTIONS.map((o) => {
+          {PROTOCOL_OPTIONS.filter((o) => o.v !== 'RFID_TAGS' || rfidOn || current === 'RFID_TAGS').map((o) => {
             const Icon = ICON[o.v];
             const on = pick === o.v;
             return (

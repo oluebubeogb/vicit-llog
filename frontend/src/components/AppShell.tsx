@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { getUser, api } from '@/lib/api';
-import { buildNavLinks, buildSidebarLinks, isBarePath } from '@/lib/navLinks';
+import { buildNavLinks, buildSidebarLinks, featureForRoute, featureOn, isBarePath } from '@/lib/navLinks';
 import BrandMark from '@/components/BrandMark';
 import BottomNav from '@/components/BottomNav';
 import AgencyIdentity from '@/components/AgencyIdentity';
@@ -56,7 +56,7 @@ function useSessionNav() {
   }, [pathname]);
 
   const { brand: navBrand } = useBrand();
-  return { pathname, role, permissions, unread, mounted, links: buildSidebarLinks(role, permissions, { superAdminCanInvite: (navBrand as any)?.superAdminCanInvite }) };
+  return { pathname, role, permissions, unread, mounted, links: buildSidebarLinks(role, permissions, { superAdminCanInvite: (navBrand as any)?.superAdminCanInvite, features: (navBrand as any)?.features }) };
 }
 
 function DesktopSidebar({
@@ -70,7 +70,7 @@ function DesktopSidebar({
 }) {
   const { brand } = useBrand();
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-slate-200/80 bg-white/85 px-3 py-5 shadow-[8px_0_24px_-20px_rgb(15_23_42/0.25)] backdrop-blur-xl lg:flex">
+    <aside className="fixed bottom-0 left-0 top-[var(--stripe-total,0px)] z-40 hidden w-60 flex-col border-r border-slate-200/80 bg-white/85 px-3 py-5 shadow-[8px_0_24px_-20px_rgb(15_23_42/0.25)] backdrop-blur-xl lg:flex">
       <Link href={links[0]?.href || '/dashboard'} className="mb-6 flex items-center gap-2.5 px-2">
         <BrandMark size={36} />
         <span className="min-w-0">
@@ -121,7 +121,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (bare) {
     return (
-      <main className="relative mx-auto min-h-screen max-w-lg pt-[env(safe-area-inset-top)]">
+      <main className="relative mx-auto min-h-screen max-w-lg pt-[calc(var(--stripe-total,0px)+env(safe-area-inset-top))]">
         {children}
       </main>
     );
@@ -132,14 +132,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {mounted && role && <DesktopSidebar links={links} unread={unread} pathname={pathname} />}
       <main
         className={clsx(
-          'relative mx-auto min-h-screen pt-[env(safe-area-inset-top)]',
+          'relative mx-auto min-h-screen pt-[calc(var(--stripe-total,0px)+env(safe-area-inset-top))]',
           'max-w-lg pb-36 px-0',
-          'lg:ml-60 lg:max-w-none lg:pb-10 lg:pl-8 lg:pr-8 lg:pt-6',
+          'lg:ml-60 lg:max-w-none lg:pb-10 lg:pl-8 lg:pr-8 lg:pt-[calc(var(--stripe-total,0px)+1.5rem)]',
         )}
       >
         <div className="mx-auto w-full max-w-lg lg:max-w-6xl">
           <AgencyIdentity />
-          {children}
+          {featureOn((brand as any)?.features, featureForRoute(pathname)) ? children : (
+            <div className="page"><div className="surface p-6 text-center text-sm text-slate-600" data-testid="feature-off">This feature is switched off. A Super Admin can turn it on in Branding &amp; settings.</div></div>
+          )}
           {mobileStatic && (
             <div className="lg:hidden px-4 pb-3 pt-10">
               <FooterCredit />

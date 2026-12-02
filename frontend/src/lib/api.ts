@@ -327,7 +327,7 @@ export const api = {
   // v22 gate pass protocol
   passProtocol: () => request('/gate/pass-protocol'),
   setPassProtocol: (protocol: string) => request('/gate/pass-protocol', { method: 'PATCH', body: JSON.stringify({ protocol }) }),
-  issuePassItem: (data: { visitorId: string; gateId?: string; tagNumber?: string; destination?: string }) => request('/gate/pass-items', { method: 'POST', body: JSON.stringify(data) }),
+  issuePassItem: (data: { visitorId: string; gateId?: string; tagNumber?: string; destination?: string; rfidUid?: string }) => request('/gate/pass-items', { method: 'POST', body: JSON.stringify(data) }),
   closePassItem: (id: string, status: 'RETURNED' | 'LOST', reason?: string) => request(`/gate/pass-items/${id}`, { method: 'PATCH', body: JSON.stringify({ status, reason }) }),
   outstandingPassItems: (gateId?: string) => request(`/gate/pass-items/outstanding${gateId ? `?gateId=${encodeURIComponent(gateId)}` : ''}`),
   passItemsForVisitors: (visitorIds: string[]) => request('/gate/pass-items/for-visitors', { method: 'POST', body: JSON.stringify({ visitorIds }) }),
@@ -366,6 +366,8 @@ export const api = {
   activeRing: () => request('/rings/active'),
   recentRings: () => request('/rings/recent'),
   ringCallback: (callId: string) => request('/rings/callback', { method: 'POST', body: JSON.stringify({ callId }) }),
+  markExited: (visitorId: string, note: string) => request(`/gate/visitors/${visitorId}/mark-exited`, { method: 'POST', body: JSON.stringify({ note }) }),
+  removeGatePoint: (gateId: string) => request(lq(`/locations/gates/${gateId}`), { method: 'DELETE' }),
   notificationStreamUrl: () => `${API_URL}/notifications/stream?token=${encodeURIComponent(getToken() || '')}`,
   setMyPreferences: (body: { notificationSound?: boolean }) => request('/users/me/preferences', { method: 'PATCH', body: JSON.stringify(body) }),
   ringStreamUrl: () => `${API_URL}/rings/stream?token=${encodeURIComponent(getToken() || '')}`,
@@ -406,6 +408,7 @@ export const api = {
   pendingIdentity: () => request('/invites/identity/pending'),
   reviewIdentity: (visitorId: string, confirm: boolean) => request(`/invites/visitors/${visitorId}/identity`, { method: 'POST', body: JSON.stringify({ confirm }) }),
   uploadGatePhoto: async (visitorId: string, blob: Blob) => { const form = new FormData(); form.append('photo', blob, 'gate-photo.jpg'); return request(`/gate/visitors/${visitorId}/gate-photo`, { method: 'POST', body: form }); },
+  saveGateComment: (inviteId: string, comment: string) => request(`/gate/invites/${inviteId}/comment`, { method: 'PATCH', body: JSON.stringify({ comment }) }),
   requestIdentity: (visitorIds: string[]) => request('/gate/identity-request', { method: 'POST', body: JSON.stringify({ visitorIds }) }),
   reviewProfileEdit: (id: string, approve: boolean, note?: string) =>
     request(`/users/profile-edits/${id}/review`, {

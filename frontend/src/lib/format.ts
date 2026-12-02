@@ -31,6 +31,13 @@ export function fmtDate(ts?: string | Date | null, withTime = true): string {
   });
 }
 
+export function fmtStamp(ts?: string | Date | null): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (isNaN(+d)) return '';
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function fmtTime(ts?: string | Date | null): string {
   if (!ts) return '—';
   return new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

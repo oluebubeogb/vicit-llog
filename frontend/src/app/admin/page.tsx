@@ -42,6 +42,7 @@ import { Empty, Field, Fields, Notice } from '@/components/ui/Bits';
 import BulkImportReport from '@/components/BulkImportReport';
 import { GateAssignmentPicker, GateChips, gateDiffText, gatesFromLocations, type PickGate } from '@/components/GateAssignment';
 import PersonLink from '@/components/PersonLink';
+import HostLabel from '@/components/HostLabel';
 import { InviteDetail, InviteRow, VisitorCard, inviteSheetProps } from '@/components/InviteBits';
 import { AUDIT_TILE, auditMeta, fieldLabel, fmtValue } from '@/components/AuditBits';
 import { avatarUrl, fmtDate, inviteStatus, photoUrl, plural, relTime, titleCase } from '@/lib/format';
@@ -1012,7 +1013,7 @@ export default function AdminPage() {
                     <VisitorCard v={audRel} />
                     <Fields>
                       <Field label="Visit">{audRel.invite?.purpose}</Field>
-                      <Field label="Host">{audRel.invite?.host && <PersonLink id={audRel.invite.host.id} name={audRel.invite.host.fullName} />}</Field>
+                      <Field label="Host"><HostLabel invite={audRel.invite} /></Field>
                       <Field label="Email">{audRel.email}</Field>
                       <Field label="Address">{audRel.address}</Field>
                     </Fields>

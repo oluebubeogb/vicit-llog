@@ -4,6 +4,8 @@ import { MailService } from '../mail/mail.service';
 import { NotificationsService } from './notifications.service';
 import { fmtAppTime } from '../../common/utils/app-time';
 import { publicFrontendBase } from '../../common/utils/urls';
+import { resolveHostRecipient } from '../../common/utils/invite-host';
+import { notifyExternalHost } from '../../common/utils/external-host';
 
 export type HostEmail = 'now' | 'digest' | 'none';
 
@@ -50,10 +52,14 @@ export class HostNotifierService implements OnModuleInit, OnModuleDestroy {
         where: { id: visitorId },
         include: { invite: { include: { host: { select: { id: true, fullName: true, email: true, phone: true } }, organisation: { select: { id: true, customDomain: true } } } } },
       });
-      if (!v?.invite?.host) return null;
-      const host = v.invite.host;
+      if (!v?.invite) return null;
+      const host = await resolveHostRecipient(this.prisma, v.invite);
+      if (!host) return null;
+      if (host.formHostUnmatched && v.invite.hostName) {
+        await notifyExternalHost({ name: v.invite.hostName, phone: v.invite.hostPhone }, ev.body).catch(() => {});
+      }
       const n = await this.notifications.create({
-        userId: host.id,
+        userId: host.userId,
         title: ev.title,
         body: ev.body,
         meta: { visitorId, inviteId: v.inviteId, type: ev.type, url: '/notifications', ...(ev.meta || {}) },

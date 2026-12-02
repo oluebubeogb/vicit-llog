@@ -1,4 +1,4 @@
-// Unit test for v31 per-guest gate routing. Run: node scripts/guest-route.test.mjs (Node >= 22.6)
+// Unit test for v31/v32 per-guest gate routing. Run: node scripts/guest-route.test.mjs (Node >= 22.6)
 import assert from 'node:assert/strict';
 import { guestStep, isDueAt, groupProgress, guestProgressLabel, guestTrackerGates } from '../src/lib/guestRoute.ts';
 
@@ -47,5 +47,20 @@ const H = { id: 'H', status: 'INVITED', gateVisits: [pass('h1')] };
 eq(guestStep(H, multi).next, null, 'single-gate site has nothing more for entry');
 eq(guestTrackerGates(H, multi).map((g) => g.id), ['h1']);
 eq(guestTrackerGates(G, multi).length, 3);
+
+// v32 entry points: North + South share Main Gate's sequence; either clears it.
+const pn = { id: 'pn', name: 'North Gate', groupName: 'Main Gate', sequence: 1, locationId: 'L1' };
+const ps = { id: 'ps', name: 'South Gate', groupName: 'Main Gate', sequence: 1, locationId: 'L1' };
+const pts = [pn, ps, g2];
+const P0 = { id: 'P0', status: 'INVITED', gateVisits: [] };
+eq(guestStep(P0, pts).due.map((g) => g.id).sort(), ['pn', 'ps'], 'both points due first');
+eq(guestStep(P0, pts).next?.name, 'Main Gate', 'next named after the group');
+ok(isDueAt(P0, pts, 'pn') && isDueAt(P0, pts, 'ps') && !isDueAt(P0, pts, 'g2'), 'either point, not block B');
+const P1 = { id: 'P1', status: 'INVITED', gateVisits: [pass('pn')] };
+eq(guestStep(P1, pts).next?.id, 'g2', 'cleared at North → South not due');
+ok(!isDueAt(P1, pts, 'ps'), 'no double clearing at South');
+eq(guestTrackerGates(P1, pts).length, 2, 'tracker collapses points');
+const P2 = { id: 'P2', status: 'ARRIVED', gateVisits: [pass('pn'), pass('g2'), pass('g2', 'EXIT')] };
+ok(isDueAt(P2, pts, 'ps') && isDueAt(P2, pts, 'pn'), 'exit at any point');
 
 console.log(JSON.stringify({ ok: true, assertions: n }));

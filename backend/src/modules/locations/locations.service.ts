@@ -50,7 +50,7 @@ export class LocationsService {
   async listLocations(orgId: string) {
     return this.prisma.location.findMany({
       where: { OR: [{ organisationId: orgId }, { isShared: true }] },
-      include: { organisation: { select: { id: true, name: true, code: true } }, gates: { include: { assignments: { include: { user: { select: { id: true, fullName: true, email: true, role: true, organisationId: true } } } } }, orderBy: { sequence: 'asc' } } },
+      include: { organisation: { select: { id: true, name: true, code: true } }, gates: { where: { isActive: true }, include: { assignments: { include: { user: { select: { id: true, fullName: true, email: true, role: true, organisationId: true } } } } }, orderBy: [{ sequence: 'asc' }, { createdAt: 'asc' }] } },
       orderBy: { name: 'asc' },
     });
   }
@@ -59,29 +59,40 @@ export class LocationsService {
     try {
       return await this.prisma.location.create({
         data: { ...data, organisationId: orgId },
-        include: { gates: { include: { assignments: { include: { user: { select: { id: true, fullName: true, email: true, role: true, organisationId: true } } } } }, orderBy: { sequence: 'asc' } } },
+        include: { gates: { where: { isActive: true }, include: { assignments: { include: { user: { select: { id: true, fullName: true, email: true, role: true, organisationId: true } } } } }, orderBy: [{ sequence: 'asc' }, { createdAt: 'asc' }] } },
       });
     } catch {
       throw new ConflictException('Location code already exists');
     }
   }
 
-  async createGate(locationId: string, orgId: string, data: { name: string; code: string; officerId?: string; admissionsEnabled?: boolean; particularsCheckEnabled?: boolean; dailyAdmissionLimit?: number | null }) {
+  async createGate(locationId: string, orgId: string, data: { name: string; code: string; officerId?: string; pointOf?: string; admissionsEnabled?: boolean; particularsCheckEnabled?: boolean; dailyAdmissionLimit?: number | null }) {
     const loc = await this.prisma.location.findFirst({
       where: { id: locationId, OR: [{ organisationId: orgId }, { isShared: true }] },
     });
     if (!loc) throw new NotFoundException('Location not found');
     if (loc.organisationId !== orgId) throw new ForbiddenException('Shared location gates are managed by the owning agency');
     const org = await this.prisma.organisation.findUnique({ where: { id: orgId }, select: { maxGates: true } });
-    const gateCount = await this.prisma.gate.count({ where: { location: { organisationId: orgId } } });
+    const gateCount = await this.prisma.gate.count({ where: { isActive: true, location: { organisationId: orgId } } });
     if (gateCount >= (org?.maxGates ?? 10)) throw new BadRequestException(`This agency has reached its gate limit (${org?.maxGates ?? 10}). Increase the limit in Locations & gates settings.`);
     if (data.officerId) { const officer = await this.prisma.user.findFirst({ where: { id: data.officerId, organisationId: orgId, role: 'GATE', isActive: true } }); if (!officer) throw new NotFoundException('Active gate officer not found in this agency'); }
     const dailyAdmissionLimit = data.dailyAdmissionLimit === null || data.dailyAdmissionLimit === undefined || data.dailyAdmissionLimit === ('' as any) ? null : Number(data.dailyAdmissionLimit);
     if (dailyAdmissionLimit !== null && (!Number.isInteger(dailyAdmissionLimit) || dailyAdmissionLimit < 1)) throw new BadRequestException('Daily admission limit must be a positive whole number');
+    // v32: "Add entry point" — a new point of an existing gate (same sequence, shared group name).
+    let base: any = null;
+    if (data.pointOf) {
+      base = await this.prisma.gate.findFirst({ where: { id: String(data.pointOf), locationId } });
+      if (!base) throw new NotFoundException('Gate not found at this location');
+    }
     try {
       const last = await this.prisma.gate.aggregate({ where: { locationId }, _max: { sequence: true } });
       return await this.prisma.$transaction(async tx => {
-        const gate = await tx.gate.create({ data: { name: data.name, code: data.code, locationId, sequence: (last._max.sequence ?? -1) + 1, admissionsEnabled: data.admissionsEnabled ?? true, particularsCheckEnabled: data.particularsCheckEnabled ?? true, dailyAdmissionLimit } });
+        let groupName: string | null = null;
+        if (base) {
+          groupName = base.groupName || base.name;
+          await tx.gate.updateMany({ where: { locationId, sequence: base.sequence, groupName: null }, data: { groupName } });
+        }
+        const gate = await tx.gate.create({ data: { name: data.name, code: data.code || `${String(data.name || 'P').replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`, locationId, sequence: base ? base.sequence : (last._max.sequence ?? -1) + 1, groupName, admissionsEnabled: data.admissionsEnabled ?? true, particularsCheckEnabled: data.particularsCheckEnabled ?? true, dailyAdmissionLimit } });
         if (data.officerId) await tx.gateOfficerAssignment.create({ data: { gateId: gate.id, userId: data.officerId } });
         return gate;
       });
@@ -126,11 +137,36 @@ export class LocationsService {
     const gate = await this.prisma.gate.findFirst({ where: { id: gateId, location: { OR: [{ organisationId: orgId }, { isShared: true }] } }, include: { location: { select: { organisationId: true } } } });
     if (!gate) throw new NotFoundException('Gate not found');
     if (gate.location.organisationId !== orgId) throw new ForbiddenException('Shared location gates are managed by the owning agency');
+    // v32: a gate moves with all its entry points; the displaced group takes the old place.
     return this.prisma.$transaction(async tx => {
-      const displaced = await tx.gate.findFirst({ where: { locationId: gate.locationId, sequence, id: { not: gateId } } });
-      if (displaced) await tx.gate.update({ where: { id: displaced.id }, data: { sequence: gate.sequence } });
-      return tx.gate.update({ where: { id: gateId }, data: { sequence } });
+      const mine = await tx.gate.findMany({ where: { locationId: gate.locationId, sequence: gate.sequence }, select: { id: true } });
+      await tx.gate.updateMany({ where: { locationId: gate.locationId, sequence, id: { notIn: mine.map((g) => g.id) } }, data: { sequence: gate.sequence } });
+      await tx.gate.updateMany({ where: { id: { in: mine.map((g) => g.id) } }, data: { sequence } });
+      return tx.gate.findUnique({ where: { id: gateId } });
     });
+  }
+
+  /** v32: remove an entry point (only while the gate keeps at least one other point). History stays. */
+  async removePoint(gateId: string, orgId: string, actor?: any) {
+    const gate = await this.prisma.gate.findFirst({ where: { id: gateId, location: { organisationId: orgId } } });
+    if (!gate) throw new NotFoundException('Gate not found');
+    const others = await this.prisma.gate.count({ where: { locationId: gate.locationId, sequence: gate.sequence, isActive: true, id: { not: gateId } } });
+    if (!others) throw new BadRequestException('A gate needs at least one entry point — remove the other points first, or switch admissions off');
+    const open = await this.prisma.gatePassItem.count({ where: { gateId, status: 'ISSUED' } });
+    if (open) throw new BadRequestException(`${open} tag/pass/card issued here still out — collect them first`);
+    const used = (await this.prisma.gateVisit.count({ where: { gateId } })) + (await this.prisma.gatePassItem.count({ where: { gateId } }));
+    if (used) {
+      await this.prisma.$transaction([
+        this.prisma.gateOfficerAssignment.deleteMany({ where: { gateId } }),
+        this.prisma.gate.update({ where: { id: gateId }, data: { isActive: false } }),
+      ]);
+    } else {
+      await this.prisma.gate.delete({ where: { id: gateId } });
+    }
+    const left = await this.prisma.gate.count({ where: { locationId: gate.locationId, sequence: gate.sequence, isActive: true } });
+    if (left === 1) await this.prisma.gate.updateMany({ where: { locationId: gate.locationId, sequence: gate.sequence, isActive: true }, data: { groupName: null } });
+    await this.audit.log({ action: 'GATE_POINT_REMOVED', entity: 'Gate', entityId: gateId, userId: actor?.id, details: { organisationId: orgId, name: gate.name, groupName: gate.groupName, kept: used > 0 } });
+    return { ok: true, archived: used > 0 };
   }
 
   async settings(orgId: string) {
@@ -157,6 +193,11 @@ export class LocationsService {
     };
     if (data.name !== undefined) { const n = String(data.name || '').trim(); if (!n) throw new BadRequestException('Gate name is required'); patch.name = n.slice(0, 120); }
     if (data.code !== undefined) { const c = String(data.code || '').trim(); if (!c) throw new BadRequestException('Gate code is required'); patch.code = c.slice(0, 30); }
+    if (data.groupName !== undefined) {
+      // v32: the gate's shared name across its entry points (e.g. "Main Gate").
+      const g = String(data.groupName || '').trim().slice(0, 120) || null;
+      await this.prisma.gate.updateMany({ where: { locationId: gate.locationId, sequence: gate.sequence }, data: { groupName: g } });
+    }
     let updated;
     try {
       updated = await this.prisma.gate.update({ where: { id: gateId }, data: patch });
@@ -172,7 +213,7 @@ export class LocationsService {
 
   async listGates(orgId: string) {
     return this.prisma.gate.findMany({
-      where: { location: { OR: [{ organisationId: orgId }, { isShared: true }] } },
+      where: { isActive: true, location: { OR: [{ organisationId: orgId }, { isShared: true }] } },
       include: { location: { select: { name: true, code: true, organisationId: true } }, assignments: { include: { user: { select: { id: true, fullName: true, email: true, role: true, organisationId: true } } } } },
       orderBy: [{ locationId: 'asc' }, { sequence: 'asc' }],
     });

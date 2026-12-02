@@ -96,7 +96,7 @@ export class UsersService {
     return {
       user: withGates,
       // Only include plaintext password in API when env allows admin UI display
-      ...(showTempInAdmin() ? { initialPassword } : {}),
+      ...(showTempInAdmin() || !mailResult?.ok ? { initialPassword } : {}),
       emailSent: !!mailResult?.ok,
       mailError: mailResult?.ok ? undefined : (mailResult as any)?.error,
     };
@@ -148,14 +148,15 @@ export class UsersService {
       data: { passwordHash, mustChangePassword: true },
     });
 
-    await this.mail.sendPasswordReset(user.email, user.fullName, initialPassword, undefined, orgId);
+    const mailResult = await this.mail.sendPasswordReset(user.email, user.fullName, initialPassword, undefined, orgId);
 
+    // v35.1: with mail off (or failing) the temporary password is returned once so the admin can hand it over.
     return {
       userId: user.id,
       email: user.email,
       fullName: user.fullName,
-      emailSent: true,
-      ...(showTempInAdmin() ? { initialPassword } : {}),
+      emailSent: !!mailResult?.ok,
+      ...(showTempInAdmin() || !mailResult?.ok ? { initialPassword } : {}),
     };
   }
 
@@ -373,7 +374,7 @@ export class UsersService {
       emailSent: mailFailures.length === 0,
       emailSentCount: created.length - mailFailures.length,
       mailFailures,
-      ...(showTempInAdmin()
+      ...(showTempInAdmin() || mailFailures.length > 0
         ? { credentialsCsv, credentials: created }
         : {}),
     };

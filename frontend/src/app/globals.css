@@ -10,6 +10,26 @@
    - All motion honours prefers-reduced-motion
    ========================================================================== */
 
+/* v36: Inter bundled locally (no font CDN). SIL OFL 1.1, see /fonts/Inter-OFL.txt */
+@font-face {
+  font-family: 'Inter var';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter-var-latin.woff2') format('woff2');
+}
+
+/* v36: top stripe (30px band + 15px leaf line = 45px), shown only when enabled for the organisation */
+:root { --stripe-total: 0px; }
+.vicit-stripe {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 45px;
+  box-sizing: border-box;
+  z-index: 95;
+  pointer-events: none;
+}
+
 :root {
   --brand-50: 244 247 254;
   --brand-100: 231 238 253;

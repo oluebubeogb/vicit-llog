@@ -74,6 +74,12 @@ const p = new PrismaClient();
 SEEDJS
 fi
 
+# v36: demo data only when explicitly asked for (SEED_DEMO_DATA=true + DEMO_PASSWORD). Never by default.
+if [ "$SEED_DEMO_DATA" = "true" ] && [ -f scripts/seed-demo-data.js ]; then
+  echo "SEED_DEMO_DATA=true: running demo seed..."
+  SEED_DEMO=YES node scripts/seed-demo-data.js || echo "WARNING: demo seed failed (app still starts)"
+fi
+
 if [ -f dist/main.js ]; then
   exec node dist/main.js
 elif [ -f dist/src/main.js ]; then

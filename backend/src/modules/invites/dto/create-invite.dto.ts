@@ -90,4 +90,20 @@ export class CreateInviteDto {
   @IsOptional()
   @IsString()
   vehicleDetails?: string;
+
+  /** v32 paper request: host without an account (admins only). Alerts go to the admin who creates it. */
+  @ApiPropertyOptional({ description: 'Host name (no account)' })
+  @IsOptional()
+  @IsString()
+  hostName?: string;
+
+  @ApiPropertyOptional({ description: 'Host phone (no account) — stored for SMS later' })
+  @IsOptional()
+  @IsString()
+  hostPhone?: string;
+
+  @ApiPropertyOptional({ description: 'Host office / department (no account)' })
+  @IsOptional()
+  @IsString()
+  hostOffice?: string;
 }

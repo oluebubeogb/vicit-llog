@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
+import { isGlobalRole, loadFeatures } from '../../common/features';
 
 @Injectable()
 export class AuthService {
@@ -10,6 +11,13 @@ export class AuthService {
     private prisma: PrismaService,
     private jwt: JwtService,
   ) {}
+
+  /** v36: Super Admin II / Super Gate Officer accounts work only while the platform toggle is on. */
+  async assertRoleEnabled(role: string) {
+    if (isGlobalRole(role) && !(await loadFeatures(this.prisma)).globalRoles) {
+      throw new UnauthorizedException('This account type is switched off. Contact the Super Admin.');
+    }
+  }
 
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findUnique({
@@ -25,6 +33,7 @@ export class AuthService {
     if (!valid) {
       throw new UnauthorizedException('Invalid credentials');
     }
+    await this.assertRoleEnabled(user.role);
 
     const payload = {
       sub: user.id,

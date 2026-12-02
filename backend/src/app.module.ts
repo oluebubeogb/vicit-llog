@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { FeaturesMiddleware } from './common/features';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { InvitesModule } from './modules/invites/invites.module';
@@ -45,4 +46,9 @@ import { RemindersModule } from './modules/reminders/reminders.module';
     DispatchesModule,
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    // v36: platform-wide feature toggles block the matching API paths when switched off.
+    consumer.apply(FeaturesMiddleware).forRoutes('*');
+  }
+}

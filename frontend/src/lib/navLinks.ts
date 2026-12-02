@@ -83,9 +83,21 @@ export function canCreateInvites(role?: string | null, superAdminCanInvite?: boo
   if (role === 'SUPER_ADMIN' || role === 'GLOBAL_ADMIN') return superAdminCanInvite !== false;
   return true;
 }
-type NavOpts = { superAdminCanInvite?: boolean | null };
+type NavOpts = { superAdminCanInvite?: boolean | null; features?: { dispatch?: boolean; attendance?: boolean; contractors?: boolean } | null };
+/** v35: which feature switch a route belongs to (Super Admin → Settings → Features). */
+export function featureForRoute(pathname?: string | null): 'dispatch' | 'attendance' | 'contractors' | null {
+  const p = pathname || '';
+  if (p.startsWith('/gate/dispatch')) return 'dispatch';
+  if (p.startsWith('/attendance')) return 'attendance';
+  if (p.startsWith('/contractors')) return 'contractors';
+  return null;
+}
+export function featureOn(features: NavOpts['features'], key: string | null) {
+  return !key || (features as any)?.[key] !== false;
+}
 const dropInvite = (links: AppNavLink[], role?: string | null, opts?: NavOpts) =>
-  canCreateInvites(role, opts?.superAdminCanInvite) ? links : links.filter((l) => l.href !== '/invite/new');
+  (canCreateInvites(role, opts?.superAdminCanInvite) ? links : links.filter((l) => l.href !== '/invite/new'))
+    .filter((l) => featureOn(opts?.features, featureForRoute(l.href)));
 
 /** Desktop sidebar. Super Admin order is fixed. */
 export function buildSidebarLinks(role?: string | null, permissions: string[] = [], opts?: NavOpts): AppNavLink[] {

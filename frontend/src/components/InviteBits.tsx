@@ -37,6 +37,10 @@ import Avatar from '@/components/ui/Avatar';
 import Tooltip from '@/components/ui/Tooltip';
 import { Field, Fields } from '@/components/ui/Bits';
 import PersonLink from '@/components/PersonLink';
+import HostLabel from '@/components/HostLabel';
+import CheckpointRows from '@/components/CheckpointRows';
+import { inviteHost, inviteHostName } from '@/lib/inviteHost';
+import { checkOfficer } from '@/lib/gateOfficers';
 import { avatarUrl, fmtDate, fmtDuration, inviteStatus, MODE_LABEL, photoUrl, plural, relTime, titleCase } from '@/lib/format';
 
 export const MODE_ICON: Record<string, ReactNode> = {
@@ -138,7 +142,7 @@ export function InviteRow({ inv, onClick, showHost }: { inv: any; onClick?: () =
             <span className="truncate">
               {guestLabel(inv)}
               <span className="mx-1.5 text-slate-300">•</span>
-              {showHost && inv.host?.fullName ? `${inv.host.fullName} · ` : ''}
+              {showHost && inviteHostName(inv) ? `${inviteHostName(inv)} · ` : ''}
               {relTime(inv.createdAt)}
               {onSite > 0 && <span className="ml-1.5 font-semibold text-emerald-600">· {onSite} on site</span>}
             </span>
@@ -185,10 +189,10 @@ export function VisitorCard({ v }: { v: any }) {
   const steps = [
     { at: v.createdAt, label: 'Registered', icon: <UserRound size={12} />, tone: 'bg-brand-500' },
     v.photoRetakes > 0 && v.photoTakenAt && { at: v.photoTakenAt, label: v.photoRetakes > 1 ? `Photo retaken (${v.photoRetakes}×)` : 'Photo retaken', icon: <Camera size={12} />, tone: 'bg-violet-500' },
-    v.enteredAt && { at: v.enteredAt, label: 'Checked in', icon: <LogIn size={12} />, tone: 'bg-emerald-500' },
-    v.exitedAt && { at: v.exitedAt, label: 'Checked out', icon: <LogOut size={12} />, tone: 'bg-slate-500' },
-    v.deniedAt && { at: v.deniedAt, label: v.deniedReason ? `Declined — ${v.deniedReason}` : 'Declined', icon: <Ban size={12} />, tone: 'bg-rose-500' },
-  ].filter(Boolean) as { at: string; label: string; icon: ReactNode; tone: string }[];
+    v.enteredAt && { at: v.enteredAt, by: checkOfficer(v, 'in'), label: 'Checked in', icon: <LogIn size={12} />, tone: 'bg-emerald-500' },
+    v.exitedAt && { at: v.exitedAt, by: checkOfficer(v, 'out'), label: 'Checked out', icon: <LogOut size={12} />, tone: 'bg-slate-500' },
+    v.deniedAt && { at: v.deniedAt, by: checkOfficer(v, 'denied'), label: v.deniedReason ? `Declined — ${v.deniedReason}` : 'Declined', icon: <Ban size={12} />, tone: 'bg-rose-500' },
+  ].filter(Boolean) as { at: string; by?: string; label: string; icon: ReactNode; tone: string }[];
   const dur = minutesBetween(v.enteredAt, v.exitedAt);
   return (
     <div className="tile group">
@@ -214,7 +218,7 @@ export function VisitorCard({ v }: { v: any }) {
                 {s.icon}
               </span>
               <span className="font-medium text-slate-700">{s.label}</span>
-              <span className="ml-1.5 text-slate-400">{fmtDate(s.at)}</span>
+              <span className="ml-1.5 text-slate-400">{fmtDate(s.at)}{s.by ? ` by ${s.by}` : ''}</span>
             </li>
           ))}
         </ol>
@@ -225,12 +229,13 @@ export function VisitorCard({ v }: { v: any }) {
         </p>
       )}
       {(v.gateVisits || []).length > 0 && (
-        <div className="mt-3">
+        <div className="mt-3 space-y-2">
           <CheckpointTracker
             gates={Array.from(new Map((v.gateVisits || []).map((e: any) => [e.gate?.id || e.gateId, e.gate || { id: e.gateId, name: e.gate?.name || 'Gate', sequence: e.gate?.sequence || 0 }])).values()) as any}
             visits={v.gateVisits || []}
             direction={v.status === 'ARRIVED' || v.status === 'EXITED' ? 'both' : 'ENTRY'}
           />
+          <CheckpointRows visits={v.gateVisits || []} />
         </div>
       )}
       {(v.transfers || []).length > 0 && (
@@ -321,9 +326,13 @@ export function InviteDetail({ inv, children }: { inv: any; children?: ReactNode
             {inv.category && <StatusPill status={inv.category} />}
           </span>
         </Field>
-        {inv.host?.fullName && (
+        {inviteHostName(inv) && (
           <Field icon={<UserRound size={14} />} label="Host">
-            <PersonLink id={inv.host.id} name={inv.host.fullName} />
+            <span className="flex flex-wrap items-center gap-x-1.5">
+              <HostLabel invite={inv} />
+              {inviteHost(inv)?.office ? <span className="text-slate-400">· {inviteHost(inv)?.office}</span> : null}
+              {inviteHost(inv)?.phone ? <span className="text-slate-400">· {inviteHost(inv)?.phone}</span> : null}
+            </span>
           </Field>
         )}
         {inv.expectedAt && (

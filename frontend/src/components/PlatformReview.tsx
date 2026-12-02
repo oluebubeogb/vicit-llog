@@ -6,6 +6,8 @@ import StatusPill from '@/components/ui/StatusPill';
 import Avatar from '@/components/ui/Avatar';
 import { photoUrl, avatarUrl, inviteStatus } from '@/lib/format';
 import { statusMeta } from '@/components/ui/StatusPill';
+import { inviteHost, inviteHostName } from '@/lib/inviteHost';
+import { checkpointByLine } from '@/lib/gateOfficers';
 
 const human = (s: string = '') => s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -34,7 +36,7 @@ export function InviteReview({ summary }: { summary: any }) {
     <div className="space-y-4">
       {loading && <p className="text-xs text-slate-400">Loading invitation…</p>}
       <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-        <Cell label="Host" value={[invite.host?.fullName, invite.host?.phone, invite.host?.email].filter(Boolean).join(' · ') || '—'} />
+        <Cell label="Host" value={[inviteHost(invite)?.name, inviteHost(invite)?.phone, inviteHost(invite)?.email, inviteHost(invite)?.office].filter(Boolean).join(' · ') || '—'} />
         <Cell label="Agency" value={invite.organisation?.name || '—'} />
         <Cell label="Location" value={[invite.location?.name, invite.location?.address].filter(Boolean).join(' · ') || '—'} />
         <Cell label="Category" value={human(invite.category || 'OFFICIAL')} />
@@ -72,9 +74,8 @@ export function InviteReview({ summary }: { summary: any }) {
           <ol className="space-y-2">
             {history.map((event: any) => (
               <li key={event.id} className="rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                <b className="text-slate-800">{event.gate?.name || 'Checkpoint'}</b>
-                <span className="text-slate-500"> · {event.guest} · {event.decision} · {event.officer?.fullName || 'Officer'}</span>
-                <p className="text-slate-400">{event.occurredAt ? new Date(event.occurredAt).toLocaleString() : ''}</p>
+                <b className="block text-slate-800">{event.gate?.name || 'Checkpoint'} · {event.direction === 'EXIT' ? 'Exit' : 'Entry'}{event.guest ? <span className="font-medium text-slate-500"> · {event.guest}</span> : null}</b>
+                {checkpointByLine(event) ? <p className={`mt-1 text-[11px] font-medium leading-snug ${event.decision==='DENIED'?'text-rose-700':'text-emerald-700/90'}`}>{checkpointByLine(event)}</p> : null}
               </li>
             ))}
           </ol>
@@ -127,7 +128,7 @@ export function AuditReview({ item }: { item: any }) {
         <Cell label="Device" value={ctx.device || ctx.userAgent || item.userAgent || '—'} />
         <Cell label="Visitor" value={ctx.visitor?.fullName || '—'} />
         <Cell label="Invitation" value={ctx.invite?.purpose || '—'} />
-        <Cell label="Host" value={ctx.invite?.host?.fullName || ctx.visitor?.invite?.host?.fullName || '—'} />
+        <Cell label="Host" value={inviteHostName(ctx.invite) || inviteHostName(ctx.visitor?.invite) || '—'} />
       </dl>
       {changes.length > 0 && (
         <section>

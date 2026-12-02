@@ -1,3 +1,5 @@
+import { isSingleAgency, singleAgencyCode } from '../../common/utils/single-agency';
+import { FEATURE_KEYS, FEATURE_COLUMNS, featuresFromSettings, invalidateFeatureCache } from '../../common/features';
 import { Prisma } from '@prisma/client';
 import { ALL_ENTRY_MODES, normaliseModes } from '../../common/utils/entry-modes';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
@@ -16,6 +18,11 @@ const BRANDING_SELECT = {
   primaryTextColor: true,
   emailIconBg: true,
   customDomain: true,
+  stripeEnabled: true,
+  stripeRed: true,
+  stripeNavy: true,
+  stripeSky: true,
+  stripeLeaf: true,
   requireApproval: true,
   requireDispatchHostApproval: true,
   defaultWorkflow: true,
@@ -25,7 +32,28 @@ const BRANDING_SELECT = {
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const SIZE = /^\d+(\.\d+)?(px|%|vh|vw|em|rem)$/i;
-export const APP_VERSION = '1.0.1-v31';
+export const APP_VERSION = '1.0.1-v36';
+
+export const DEFAULT_STRIPE = { stripeRed: '#e3242b', stripeNavy: '#1f3a8a', stripeSky: '#2b9fe0', stripeLeaf: '#3fa34d' } as const;
+const STRIPE_KEYS = ['stripeRed', 'stripeNavy', 'stripeSky', 'stripeLeaf'] as const;
+
+/** v36: organisation value, else the platform default, else the default palette. Stripe is off unless enabled. */
+function resolveStripe(org: any, settings: any) {
+  const enabled = org?.stripeEnabled ?? settings?.stripeEnabled ?? false;
+  const out: Record<string, any> = { stripeEnabled: !!enabled };
+  for (const k of STRIPE_KEYS) out[k] = org?.[k] || settings?.[k] || DEFAULT_STRIPE[k];
+  return out;
+}
+
+function stripeData(body: Record<string, any>, data: Record<string, any>, nullable: boolean) {
+  if (body.stripeEnabled !== undefined) data.stripeEnabled = body.stripeEnabled === null && nullable ? null : body.stripeEnabled === true;
+  const labels: Record<string, string> = { stripeRed: 'Stripe red', stripeNavy: 'Stripe navy', stripeSky: 'Stripe sky', stripeLeaf: 'Stripe leaf' };
+  for (const k of STRIPE_KEYS) {
+    if (body[k] === undefined) continue;
+    const raw = body[k];
+    data[k] = raw === null || raw === '' ? null : normHex(raw, labels[k]);
+  }
+}
 
 function normHex(v: unknown, field: string): string {
   const s = String(v || '').trim();
@@ -121,7 +149,7 @@ export class BrandingService {
    * Never "any" Super Admin — an unordered pick could land on an agency (e.g. Air Force).
    */
   async platformOwnerOrgId(): Promise<string | null> {
-    const code = (process.env.ORGANIZATION_CODE || '').trim();
+    const code = singleAgencyCode() || (process.env.ORGANIZATION_CODE || '').trim();
     if (code) {
       const byCode = await this.prisma.organisation.findUnique({ where: { code }, select: { id: true } });
       if (byCode) return byCode.id;
@@ -190,6 +218,11 @@ export class BrandingService {
       allowedEntryModes: normaliseModes((settings as any).allowedEntryModes),
       // v25
       superAdminCanInvite: (settings as any).superAdminCanInvite !== false,
+      // v36: platform-wide feature toggles + resolved stripe (own colours, else platform default)
+      features: featuresFromSettings(settings),
+      ...resolveStripe(org, settings),
+      stripeOwn: { enabled: (org as any).stripeEnabled ?? null, red: (org as any).stripeRed || null, navy: (org as any).stripeNavy || null, sky: (org as any).stripeSky || null, leaf: (org as any).stripeLeaf || null },
+      singleAgency: await this.singleAgencyInfo(),
       profileTemplates: normaliseProfileTemplates((settings as any).profileTemplates),
     };
   }
@@ -264,6 +297,9 @@ export class BrandingService {
       footerCreditMobileMode: (settings as any).footerCreditMobileMode === 'STATIC' ? 'STATIC' : 'FLOATING',
       assetVersion: settings.assetVersion || APP_VERSION,
       allowedEntryModes: normaliseModes((settings as any).allowedEntryModes),
+      features: featuresFromSettings(settings),
+      ...resolveStripe(null, settings),
+      singleAgency: await this.singleAgencyInfo(),
       login: {
         logoUrl: settings.loginLogoUrl || null,
         logoWidth: settings.loginLogoWidth || '180px',
@@ -282,8 +318,17 @@ export class BrandingService {
   }
 
   /** Public (visible only) or admin (all) list of agencies for the login grid. */
+  /** v32: standalone install (SINGLE_AGENCY_CODE) — the one agency, else null. */
+  async singleAgencyInfo() {
+    const code = singleAgencyCode();
+    if (!code) return null;
+    const org = await this.prisma.organisation.findUnique({ where: { code }, select: { id: true, name: true, code: true } });
+    return org || { id: null, name: code, code };
+  }
+
   async loginAgencies(includeHidden = false) {
     const rows = await this.prisma.organisation.findMany({
+      ...(isSingleAgency() ? { where: { code: singleAgencyCode() as string } } : {}),
       select: { id: true, name: true, code: true, shortName: true, logoUrl: true, primaryColor: true, secondaryColor: true, loginOrder: true, loginVisible: true, loginTileColor: true },
       orderBy: [{ loginOrder: 'asc' }, { name: 'asc' }],
     });
@@ -338,6 +383,7 @@ export class BrandingService {
       }
       data.logoUrl = v;
     }
+    stripeData(body, data, true);
     if (body.primaryColor !== undefined) data.primaryColor = normHex(body.primaryColor, 'Primary colour');
     if (body.secondaryColor !== undefined)
       data.secondaryColor = normHex(body.secondaryColor, 'Secondary colour');
@@ -441,6 +487,14 @@ export class BrandingService {
       data.allowedEntryModes = [...modes];
     }
     if (body.superAdminCanInvite !== undefined) data.superAdminCanInvite = body.superAdminCanInvite !== false;
+    // v36: platform-wide feature toggles (no per-organisation overrides) + platform stripe default
+    if (body.features && typeof body.features === 'object') {
+      for (const k of FEATURE_KEYS) {
+        if (body.features[k] !== undefined) data[FEATURE_COLUMNS[k].column] = body.features[k] === true;
+      }
+      invalidateFeatureCache();
+    }
+    stripeData(body, data, false);
     if (body.profileTemplates !== undefined) {
       data.profileTemplates = body.profileTemplates === null ? Prisma.DbNull : normaliseProfileTemplates(body.profileTemplates, true);
     }

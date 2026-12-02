@@ -34,7 +34,10 @@ import Avatar from '@/components/ui/Avatar';
 import Tooltip from '@/components/ui/Tooltip';
 import { Empty, Field, Fields, SkeletonList } from '@/components/ui/Bits';
 import PersonLink from '@/components/PersonLink';
+import HostLabel from '@/components/HostLabel';
+import { inviteHost, inviteHostName } from '@/lib/inviteHost';
 import { fmtDate, fmtDuration, fmtTime, MODE_LABEL, photoUrl, relTime, titleCase } from '@/lib/format';
+import { checkOfficer } from '@/lib/gateOfficers';
 import { MODE_ICON } from '@/components/InviteBits';
 import RecentCalls, { useRecentCalls } from '@/components/RecentCalls';
 import { InAppCallButton, PhoneCallLink } from '@/components/CallButtons';
@@ -111,8 +114,8 @@ function summary(n: any): string | null {
 function Timeline({ v }: { v: any }) {
   const steps = [
     { at: v.createdAt, label: 'Registered', icon: <UserRound size={12} />, c: 'bg-brand-500' },
-    v.enteredAt && { at: v.enteredAt, label: `Checked in${v.entryBy ? ` by ${v.entryBy.fullName}` : ''}`, icon: <LogIn size={12} />, c: 'bg-emerald-500' },
-    v.exitedAt && { at: v.exitedAt, label: `Checked out${v.exitBy ? ` by ${v.exitBy.fullName}` : ''}`, icon: <LogOut size={12} />, c: 'bg-slate-500' },
+    v.enteredAt && { at: v.enteredAt, label: 'Checked in', by: checkOfficer(v, 'in'), icon: <LogIn size={12} />, c: 'bg-emerald-500' },
+    v.exitedAt && { at: v.exitedAt, label: 'Checked out', by: checkOfficer(v, 'out'), icon: <LogOut size={12} />, c: 'bg-slate-500' },
     v.deniedAt && { at: v.deniedAt, label: 'Entry declined', icon: <Ban size={12} />, c: 'bg-rose-500' },
   ].filter(Boolean) as any[];
   return (
@@ -122,7 +125,7 @@ function Timeline({ v }: { v: any }) {
           <span className={`absolute -left-[31px] top-0 flex h-5 w-5 items-center justify-center rounded-full text-white ring-4 ring-white ${s.c}`}>{s.icon}</span>
           <p className="text-sm font-medium text-slate-800">{s.label}</p>
           <p className="text-xs text-slate-400">
-            {fmtDate(s.at)} · {relTime(s.at)}
+            {fmtDate(s.at)}{s.by ? ` by ${s.by}` : ''} · {relTime(s.at)}
           </p>
         </li>
       ))}
@@ -269,10 +272,10 @@ function Detail({ n, isStaffViewer }: { n: any; isStaffViewer: boolean }) {
             </span>
           </Field>
         )}
-        {inv?.host && (
+        {inviteHostName(inv) && (
           <Field icon={<UserRound size={14} />} label="Host">
-            <PersonLink id={inv.host.id} name={inv.host.fullName} />
-            {inv.host.portfolio && <span className="text-slate-400"> · {inv.host.portfolio}</span>}
+            <HostLabel invite={inv} />
+            {inviteHost(inv)?.office && <span className="text-slate-400"> · {inviteHost(inv)?.office}</span>}
           </Field>
         )}
         {v?.gate && (

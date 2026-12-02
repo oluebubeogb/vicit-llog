@@ -53,6 +53,7 @@ export default function BulkImportReport({
                 {r.phone ? ` · ${r.phone}` : ""}
                 {r.portfolio ? ` · ${r.portfolio}` : ""}
                 {r.error ? ` · ${r.error}` : ""}
+                {r.initialPassword ? <span className="ml-1 font-mono font-bold text-slate-900">· Temp password: {r.initialPassword}</span> : null}
                 {r.success && (
                   <span
                     className={`ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${

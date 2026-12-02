@@ -65,6 +65,12 @@ export class LocationsController {
     return this.locations.unassignOfficer(gateId, await this.org(user, q), userId, user);
   }
 
+  @Delete('gates/:gateId')
+  @ApiOperation({ summary: 'v32: remove an entry point of a gate' })
+  async removePoint(@Param('gateId') gateId: string, @CurrentUser() user: any, @Query('orgId') q?: string) {
+    return this.locations.removePoint(gateId, await this.org(user, q), user);
+  }
+
   @Patch('gates/:gateId/order')
   async reorderGate(@Param('gateId') gateId: string, @Body('sequence') sequence: number, @CurrentUser() user: any, @Query('orgId') q?: string) {
     return this.locations.reorderGate(gateId, await this.org(user, q), Number(sequence));

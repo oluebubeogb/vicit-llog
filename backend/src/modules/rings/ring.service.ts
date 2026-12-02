@@ -213,7 +213,9 @@ export class RingService implements OnModuleInit, OnModuleDestroy {
   }
 
   iceServers() {
-    const iceServers: Array<Record<string, any>> = [{ urls: 'stun:stun.l.google.com:19302' }];
+    // v32: STUN_URL=none (or a LAN STUN) for intranet deploys with no internet.
+    const stun = (process.env.STUN_URL ?? 'stun:stun.l.google.com:19302').trim();
+    const iceServers: Array<Record<string, any>> = stun && stun.toLowerCase() !== 'none' ? [{ urls: stun }] : [];
     const urls = (process.env.TURN_URL || '')
       .split(',')
       .map((u) => u.trim())
