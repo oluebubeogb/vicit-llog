@@ -3,6 +3,7 @@ import { FEATURE_KEYS, FEATURE_COLUMNS, featuresFromSettings, invalidateFeatureC
 import { Prisma } from '@prisma/client';
 import { ALL_ENTRY_MODES, normaliseModes } from '../../common/utils/entry-modes';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertAgencyStripeWrite, bodyTouchesStripe, platformStripeView, resolveStripe, stripeData } from './stripe';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -31,45 +32,8 @@ const BRANDING_SELECT = {
 } as const;
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-/** v36.1: stripe colours may carry opacity as #RRGGBBAA (alpha 00 = line hidden). */
-const STRIPE_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const SIZE = /^\d+(\.\d+)?(px|%|vh|vw|em|rem)$/i;
 export const APP_VERSION = '1.0.1-v36';
-
-export const DEFAULT_STRIPE = { stripeRed: '#e3242b', stripeNavy: '#1f3a8a', stripeSky: '#2b9fe0', stripeLeaf: '#3fa34d' } as const;
-const STRIPE_KEYS = ['stripeRed', 'stripeNavy', 'stripeSky', 'stripeLeaf'] as const;
-
-/** v36: organisation value, else the platform default, else the default palette. Stripe is off unless enabled. */
-function resolveStripe(org: any, settings: any) {
-  const enabled = org?.stripeEnabled ?? settings?.stripeEnabled ?? false;
-  const out: Record<string, any> = { stripeEnabled: !!enabled };
-  for (const k of STRIPE_KEYS) out[k] = org?.[k] || settings?.[k] || DEFAULT_STRIPE[k];
-  return out;
-}
-
-function normStripeHex(v: unknown, field: string): string {
-  const s = String(v || '').trim();
-  if (!STRIPE_HEX.test(s)) throw new BadRequestException(`${field} must be a hex colour like #2563eb or #2563eb80`);
-  let h = s.slice(1).toLowerCase();
-  if (h.length === 3 || h.length === 4) h = h.split('').map((c) => c + c).join('');
-  if (h.length === 8 && h.endsWith('ff')) h = h.slice(0, 6); // fully opaque = plain #RRGGBB
-  return '#' + h;
-}
-
-/**
- * nullable=true (organisation): null/blank clears the value so it inherits the platform default.
- * nullable=false (platform): the live DB may still carry the v35.2 NOT NULL colour columns, so a reset
- * writes the default palette instead of null.
- */
-function stripeData(body: Record<string, any>, data: Record<string, any>, nullable: boolean) {
-  if (body.stripeEnabled !== undefined) data.stripeEnabled = body.stripeEnabled === null && nullable ? null : body.stripeEnabled === true;
-  const labels: Record<string, string> = { stripeRed: 'Stripe red', stripeNavy: 'Stripe navy', stripeSky: 'Stripe sky', stripeLeaf: 'Stripe leaf' };
-  for (const k of STRIPE_KEYS) {
-    if (body[k] === undefined) continue;
-    const raw = body[k];
-    data[k] = raw === null || raw === '' ? (nullable ? null : DEFAULT_STRIPE[k]) : normStripeHex(raw, labels[k]);
-  }
-}
 
 function normHex(v: unknown, field: string): string {
   const s = String(v || '').trim();
@@ -195,18 +159,20 @@ export class BrandingService {
   /**
    * Super Admin, Super Admin II and Super Gate Officers all wear the platform
    * (Defence Headquarters) branding — not the agency they may be attached to.
+   * Their top stripe is the platform default, even when that organisation has its own override.
    */
   async getForUser(user: { orgId?: string; role?: string }) {
     const platformRoles = ['SUPER_ADMIN', 'GLOBAL_ADMIN', 'GLOBAL_GATE'];
+    const platformIdentity = platformRoles.includes(String(user?.role || ''));
     let orgId = user?.orgId;
-    if (platformRoles.includes(String(user?.role || ''))) {
+    if (platformIdentity) {
       orgId = (await this.platformOwnerOrgId()) || orgId;
     }
     if (!orgId) throw new NotFoundException('Organisation not found');
-    return this.get(orgId);
+    return this.get(orgId, { platformIdentity });
   }
 
-  async get(orgId: string) {
+  async get(orgId: string, opts?: { platformIdentity?: boolean }) {
     const org = await this.prisma.organisation.findUnique({
       where: { id: orgId },
       select: BRANDING_SELECT,
@@ -234,10 +200,12 @@ export class BrandingService {
       allowedEntryModes: normaliseModes((settings as any).allowedEntryModes),
       // v25
       superAdminCanInvite: (settings as any).superAdminCanInvite !== false,
-      // v36: platform-wide feature toggles + resolved stripe (own colours, else platform default)
+      // Resolved stripe: agency's own when set, otherwise the platform default.
+      // Platform roles see the platform default only — their editor writes that default.
       features: featuresFromSettings(settings),
-      ...resolveStripe(org, settings),
+      ...(opts?.platformIdentity ? resolveStripe(null, settings) : resolveStripe(org, settings)),
       stripePlatformEnabled: !!(settings as any).stripeEnabled,
+      stripePlatform: platformStripeView(settings),
       stripeOwn: { enabled: (org as any).stripeEnabled ?? null, red: (org as any).stripeRed || null, navy: (org as any).stripeNavy || null, sky: (org as any).stripeSky || null, leaf: (org as any).stripeLeaf || null },
       singleAgency: await this.singleAgencyInfo(),
       profileTemplates: normaliseProfileTemplates((settings as any).profileTemplates),
@@ -384,7 +352,8 @@ export class BrandingService {
   }
 
   /** Whitelisted, validated update — previously the raw body was passed to Prisma. */
-  async update(orgId: string, body: Record<string, any>) {
+  async update(orgId: string, body: Record<string, any>, role?: string) {
+    assertAgencyStripeWrite(role, body);
     const data: Record<string, any> = {};
     if (body.name !== undefined) {
       const name = String(body.name).trim();
@@ -400,7 +369,7 @@ export class BrandingService {
       }
       data.logoUrl = v;
     }
-    stripeData(body, data, true);
+    if (bodyTouchesStripe(body)) stripeData(body, data, true);
     if (body.primaryColor !== undefined) data.primaryColor = normHex(body.primaryColor, 'Primary colour');
     if (body.secondaryColor !== undefined)
       data.secondaryColor = normHex(body.secondaryColor, 'Secondary colour');
@@ -434,7 +403,8 @@ export class BrandingService {
       data.photoRetentionDays = n;
     }
     await this.prisma.organisation.update({ where: { id: orgId }, data, select: { id: true } });
-    return this.get(orgId);
+    // Same payload as GET /branding for this caller, including platform-role stripe resolution.
+    return this.getForUser({ orgId, role });
   }
 
   async updatePlatform(body: Record<string, any>) {
@@ -524,13 +494,13 @@ export class BrandingService {
     return settings;
   }
 
-  async uploadLogo(orgId: string, file: Express.Multer.File) {
+  async uploadLogo(orgId: string, file: Express.Multer.File, role?: string) {
     const ext = (path.extname(file.originalname) || '.png').toLowerCase().replace(/[^.a-z0-9]/g, '');
     const filename = `logo-${orgId.slice(0, 8)}-${uuidv4()}${ext}`;
     const filepath = path.join(this.logoDir(), filename);
     fs.writeFileSync(filepath, file.buffer);
     const logoUrl = `/branding/logo/${filename}`;
-    return this.update(orgId, { logoUrl });
+    return this.update(orgId, { logoUrl }, role);
   }
 
   async uploadPlatformImage(kind: 'login-logo' | 'watermark', file: Express.Multer.File) {

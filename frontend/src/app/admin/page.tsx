@@ -306,7 +306,7 @@ export default function AdminPage() {
     { href: '/attendance', l: 'Attendance register', tip: 'Searchable staff arrivals, exits and absences', icon: ClipboardCheck, tone: 'from-sky-50 to-sky-100 text-sky-700' },
     { href: '/blacklist', l: 'Blacklist', tip: 'People who must be stopped at the gate', icon: Ban, tone: 'from-rose-50 to-rose-100 text-rose-600' },
     { href: '/locations', l: 'Locations', tip: 'Sites and the gates officers scan at', icon: MapPin, tone: 'from-emerald-50 to-emerald-100 text-emerald-600' },
-    { href: '/branding', l: 'Branding', tip: 'Name, logo, colours and approval rules', icon: Palette, tone: 'from-violet-50 to-violet-100 text-violet-600' },
+    { href: '/branding', l: 'Branding', tip: 'Name, logo, colours, top stripe and approval rules', icon: Palette, tone: 'from-violet-50 to-violet-100 text-violet-600' },
   ];
 
   /* ------------------------------------------------------------ */

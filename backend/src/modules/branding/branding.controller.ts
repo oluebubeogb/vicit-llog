@@ -50,7 +50,7 @@ export class BrandingController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Super Admin: sign-in page, footer credit and contractor policy' })
+  @ApiOperation({ summary: 'Super Admin: sign-in page, footer credit, contractor policy and the platform-default top stripe' })
   platform() {
     return this.branding.getPlatform();
   }
@@ -59,7 +59,7 @@ export class BrandingController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Super Admin: update sign-in page and footer settings' })
+  @ApiOperation({ summary: 'Super Admin: update sign-in page, footer settings and the platform-default top stripe' })
   updatePlatform(@Body() body: any) {
     return this.branding.updatePlatform(body);
   }
@@ -139,9 +139,9 @@ export class BrandingController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Update branding settings' })
+  @ApiOperation({ summary: "Update this agency's branding. Top stripe changes are limited to an agency admin's own agency." })
   update(@Body() body: any, @CurrentUser() user: any) {
-    return this.branding.update(user.orgId, body);
+    return this.branding.update(user.orgId, body, user?.role);
   }
 
   @Post('logo')
@@ -153,7 +153,7 @@ export class BrandingController {
   @UseInterceptors(FileInterceptor('logo', imageUpload))
   uploadLogo(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: any) {
     if (!file) throw new BadRequestException('Logo file required');
-    return this.branding.uploadLogo(user.orgId, file);
+    return this.branding.uploadLogo(user.orgId, file, user?.role);
   }
 
   @Get('logo/:filename')

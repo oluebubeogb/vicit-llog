@@ -21,3 +21,20 @@ export function stripeHidden(hex: string | null | undefined): boolean {
   const m = /^#[0-9a-f]{6}([0-9a-f]{2})$/i.exec(String(hex || '').trim());
   return !!m && parseInt(m[1], 16) === 0;
 }
+
+export type StripeVals = { enabled: boolean | null; red: string; navy: string; sky: string; leaf: string };
+
+/**
+ * Body for PATCH /branding (agency) or PATCH /branding/platform (platform default).
+ * "Use platform default" and Reset on an agency editor clear every field so the agency inherits.
+ * Reset on the platform editor turns the default off and clears colours (the API then stores the built-in palette).
+ */
+export function buildStripeSaveBody(v: StripeVals, opts: { reset?: boolean; allowInherit?: boolean }) {
+  const inherit = !!opts.allowInherit && (!!opts.reset || v.enabled === null);
+  const enabled = inherit ? null : opts.reset ? false : v.enabled === true;
+  const body: Record<string, string | boolean | null> = { stripeEnabled: enabled };
+  for (const k of ['red', 'navy', 'sky', 'leaf'] as const) {
+    body['stripe' + k[0].toUpperCase() + k.slice(1)] = inherit || opts.reset ? null : v[k] || null;
+  }
+  return body;
+}

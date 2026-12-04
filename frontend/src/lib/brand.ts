@@ -19,13 +19,15 @@ export type LoginBranding = {
 export type PublicBranding = {
   /** v36: platform-wide feature toggles (all default on except rfid) */
   features?: { globalRoles?: boolean; calls?: boolean; guestSelfRegistration?: boolean; identityReview?: boolean; dispatch?: boolean; attendance?: boolean; contractors?: boolean; rfid?: boolean; manualExit?: boolean };
-  /** v36: resolved top stripe for this organisation (own colours, else platform default) */
+  /** Resolved top stripe: the agency's own stripe when set, otherwise the platform default. Platform roles receive the platform default. */
   stripeEnabled?: boolean;
   stripeRed?: string | null;
   stripeNavy?: string | null;
   stripeSky?: string | null;
   stripeLeaf?: string | null;
   stripePlatformEnabled?: boolean;
+  /** Concrete platform-default colours (built-in palette filled in) so an agency editor can preview inheritance. */
+  stripePlatform?: { enabled: boolean; red: string; navy: string; sky: string; leaf: string };
   stripeOwn?: { enabled: boolean | null; red: string | null; navy: string | null; sky: string | null; leaf: string | null };
   name: string;
   appName?: string;
