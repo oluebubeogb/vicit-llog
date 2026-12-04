@@ -76,12 +76,17 @@ async function request(path: string, options: RequestInit = {}) {
 
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
+    cache: 'no-store',
     headers,
   });
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || 'Request failed');
+    let msg = err?.message || err?.error || res.statusText || 'Request failed';
+    if (Array.isArray(msg)) msg = msg.filter(Boolean).join('. ');
+    if (typeof msg !== 'string') msg = res.status === 403 ? 'You do not have permission to save this.' : 'Request failed';
+    else if (res.status === 403 && /forbidden/i.test(msg)) msg = 'You do not have permission to save this.';
+    throw new Error(msg);
   }
 
   const ct = res.headers.get('content-type') || '';

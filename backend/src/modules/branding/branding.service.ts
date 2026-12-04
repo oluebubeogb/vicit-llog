@@ -433,7 +433,8 @@ export class BrandingService {
       }
       data.photoRetentionDays = n;
     }
-    return this.prisma.organisation.update({ where: { id: orgId }, data, select: BRANDING_SELECT });
+    await this.prisma.organisation.update({ where: { id: orgId }, data, select: { id: true } });
+    return this.get(orgId);
   }
 
   async updatePlatform(body: Record<string, any>) {
