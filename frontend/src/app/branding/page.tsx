@@ -524,8 +524,9 @@ export default function BrandingPage() {
           </label>
         </Section>
 
-        <div className="fixed inset-x-0 bottom-[calc(var(--nav-height)+max(0.6rem,var(--safe-bottom))+0.5rem)] z-40 px-4">
-          <div className={`mx-auto flex max-w-lg gap-2 rounded-2xl border border-white/70 bg-white/85 p-2 shadow-lift backdrop-blur-xl transition duration-300 ${dirty ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0'}`}>
+        {/* Full-width wrapper must ignore clicks. Otherwise the hidden bar covers Save stripe for an agency admin, whose editor is the last block on this page. */}
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-height)+max(0.6rem,var(--safe-bottom))+0.5rem)] z-40 px-4">
+          <div className={`mx-auto flex max-w-lg gap-2 rounded-2xl border border-white/70 bg-white/85 p-2 shadow-lift backdrop-blur-xl transition duration-300 ${dirty ? 'pointer-events-auto translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0'}`}>
             <button type="button" className="btn-ghost" onClick={() => { if (initial) setForm(initial); setContractorMinDurationDays(contractorMinDaysInitial); setEntryModes(entryModesInitial); }}>
               <RotateCcw size={15} /> Reset
             </button>
