@@ -83,7 +83,7 @@ model Organisation {
   primaryTextColor  String?
   emailIconBg       String?         @default("#ffffff")
   customDomain    String?
-  /// v36: top stripe (four bands). null = inherit the platform setting / default palette.
+  /// Agency top stripe (four bands). Null = use the platform default. Written only by this agency's admin.
   stripeEnabled   Boolean?
   stripeRed       String?
   stripeNavy      String?
@@ -541,7 +541,8 @@ model PlatformSettings {
   featureContractors        Boolean  @default(true)
   rfidEnabled               Boolean  @default(false)
   allowManualExit           Boolean  @default(true)
-  // v36 top stripe: platform default (orgs may override). Colours null = default palette.
+  // Platform-default top stripe, edited only by the Super Admin.
+  // An agency with a null stripe uses this. Colour null = built-in palette.
   stripeEnabled             Boolean  @default(false)
   stripeRed                 String?
   stripeNavy                String?
