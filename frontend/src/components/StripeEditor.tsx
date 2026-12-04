@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { api, getUser } from '@/lib/api';
+import { joinStripe, splitStripe, stripeHidden } from '@/lib/stripe';
 
 const DEF = { red: '#e3242b', navy: '#1f3a8a', sky: '#2b9fe0', leaf: '#3fa34d' };
 type Vals = { enabled: boolean | null; red: string; navy: string; sky: string; leaf: string };
 const KEYS = ['red', 'navy', 'sky', 'leaf'] as const;
 const cap = (k: string) => 'stripe' + k[0].toUpperCase() + k.slice(1);
 
-function Editor({ title, hint, initial, allowInherit, onSave }: { title: string; hint: string; initial: Vals; allowInherit: boolean; onSave: (body: any) => Promise<void> }) {
+function Editor({ title, hint, initial, allowInherit, platformOn, onSave }: { title: string; hint: string; initial: Vals; allowInherit: boolean; platformOn?: boolean; onSave: (body: any) => Promise<void> }) {
   const [v, setV] = useState<Vals>(initial);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -25,11 +26,14 @@ function Editor({ title, hint, initial, allowInherit, onSave }: { title: string;
     finally { setBusy(false); }
   }
   const shown = (k: typeof KEYS[number]) => v[k] || DEF[k];
+  // editing a colour on an org that follows the platform default switches it to Show, so the change is visible
+  const setColour = (k: typeof KEYS[number], val: string) => setV((p) => ({ ...p, [k]: val, enabled: p.enabled === null ? true : p.enabled }));
+  const setOpacity = (k: typeof KEYS[number], pct: number) => setColour(k, joinStripe(splitStripe(v[k], DEF[k]).rgb, pct));
   return (
     <section className="surface mt-4 space-y-3 p-4" data-testid="stripe-editor">
       <div>
         <h3 className="font-semibold text-slate-900">{title}</h3>
-        <p className="text-xs text-slate-500">{hint}</p>
+        <p className="text-xs text-slate-500">{hint}{allowInherit && v.enabled === null ? ` Platform default is ${platformOn ? 'on' : 'off'}.` : ''}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <label className="flex items-center gap-2"><input type="radio" checked={v.enabled === true} onChange={() => setV({ ...v, enabled: true })} /> Show</label>
@@ -37,19 +41,31 @@ function Editor({ title, hint, initial, allowInherit, onSave }: { title: string;
         {allowInherit && <label className="flex items-center gap-2"><input type="radio" checked={v.enabled === null} onChange={() => setV({ ...v, enabled: null })} /> Use platform default</label>}
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {KEYS.map((k) => (
-          <label key={k} className="text-xs font-semibold capitalize text-slate-600">
-            {k === 'leaf' ? 'Leaf line' : k}
-            <span className="mt-1 flex items-center gap-2">
-              <input type="color" value={shown(k)} onChange={(e) => setV({ ...v, [k]: e.target.value })} className="h-9 w-10 rounded border border-slate-200" />
-              <input className="input !py-1.5 font-mono text-xs" value={v[k]} placeholder={DEF[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
-            </span>
-          </label>
-        ))}
+        {KEYS.map((k) => {
+          const sp = splitStripe(v[k], DEF[k]);
+          return (
+            <div key={k} className="text-xs font-semibold capitalize text-slate-600">
+              {k === 'leaf' ? 'Leaf line' : k}
+              <span className="mt-1 flex items-center gap-2">
+                <input type="color" aria-label={`${k} colour`} value={sp.rgb} onChange={(e) => setColour(k, joinStripe(e.target.value, sp.pct))} className="h-9 w-10 rounded border border-slate-200" />
+                <input className="input !py-1.5 font-mono text-xs" value={v[k]} placeholder={DEF[k]} maxLength={9} onChange={(e) => setColour(k, e.target.value.trim())} />
+              </span>
+              <span className="mt-1 flex items-center gap-2 normal-case">
+                <input type="range" min={0} max={100} aria-label={`${k} opacity`} value={sp.pct} onChange={(e) => setOpacity(k, Number(e.target.value))} className="w-full" />
+                <span className="w-10 text-right font-mono">{sp.pct}%</span>
+              </span>
+              {sp.pct === 0 && <span className="block font-normal normal-case text-slate-400">Hidden</span>}
+            </div>
+          );
+        })}
       </div>
       <div className="overflow-hidden rounded-lg border border-slate-200" aria-hidden="true">
-        <div style={{ height: 30, background: `linear-gradient(90deg, ${shown('red')} 0 33.4%, ${shown('navy')} 33.4% 66.7%, ${shown('sky')} 66.7% 100%)` }} />
-        <div style={{ height: 15, background: shown('leaf') }} />
+        {(['red', 'navy', 'sky'] as const).some((k) => !stripeHidden(shown(k))) && (
+          <div style={{ display: 'flex', height: 30 }}>
+            {(['red', 'navy', 'sky'] as const).filter((k) => !stripeHidden(shown(k))).map((k) => <div key={k} style={{ flex: 1, background: shown(k) }} />)}
+          </div>
+        )}
+        {!stripeHidden(shown('leaf')) && <div style={{ height: 15, background: shown('leaf') }} />}
       </div>
       <div className="flex items-center gap-2">
         <button type="button" className="btn-primary !py-2 text-sm" disabled={busy} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save stripe'}</button>
@@ -65,9 +81,11 @@ export default function StripeEditor() {
   const isSa = getUser()?.role === 'SUPER_ADMIN';
   const [own, setOwn] = useState<Vals | null>(null);
   const [plat, setPlat] = useState<Vals | null>(null);
+  const [platOn, setPlatOn] = useState(false);
   const load = () => {
     api.branding().then((b: any) => {
       const o = b?.stripeOwn || {};
+      setPlatOn(!!b?.stripePlatformEnabled);
       setOwn({ enabled: o.enabled ?? null, red: o.red || '', navy: o.navy || '', sky: o.sky || '', leaf: o.leaf || '' });
     }).catch(() => {});
     if (isSa) api.platformBranding().then((s: any) => setPlat({ enabled: !!s?.stripeEnabled, red: s?.stripeRed || '', navy: s?.stripeNavy || '', sky: s?.stripeSky || '', leaf: s?.stripeLeaf || '' })).catch(() => {});
@@ -75,7 +93,7 @@ export default function StripeEditor() {
   useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      {own && <Editor title="Top stripe" hint="Your organisation's own stripe. Leave a colour blank to use the platform default." initial={own} allowInherit onSave={async (b) => { await api.updateBranding(b); load(); }} />}
+      {own && <Editor title="Top stripe" hint="Your organisation's own stripe. Leave a colour blank to use the platform default." initial={own} allowInherit platformOn={platOn} onSave={async (b) => { await api.updateBranding(b); load(); }} />}
       {isSa && plat && <Editor title="Top stripe: platform default" hint="Used by organisations that do not set their own." initial={plat} allowInherit={false} onSave={async (b) => { await api.updatePlatformBranding(b); load(); }} />}
     </>
   );

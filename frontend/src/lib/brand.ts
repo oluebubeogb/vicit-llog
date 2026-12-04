@@ -25,6 +25,7 @@ export type PublicBranding = {
   stripeNavy?: string | null;
   stripeSky?: string | null;
   stripeLeaf?: string | null;
+  stripePlatformEnabled?: boolean;
   stripeOwn?: { enabled: boolean | null; red: string | null; navy: string | null; sky: string | null; leaf: string | null };
   name: string;
   appName?: string;

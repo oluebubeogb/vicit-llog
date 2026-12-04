@@ -31,6 +31,8 @@ const BRANDING_SELECT = {
 } as const;
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+/** v36.1: stripe colours may carry opacity as #RRGGBBAA (alpha 00 = line hidden). */
+const STRIPE_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const SIZE = /^\d+(\.\d+)?(px|%|vh|vw|em|rem)$/i;
 export const APP_VERSION = '1.0.1-v36';
 
@@ -45,13 +47,27 @@ function resolveStripe(org: any, settings: any) {
   return out;
 }
 
+function normStripeHex(v: unknown, field: string): string {
+  const s = String(v || '').trim();
+  if (!STRIPE_HEX.test(s)) throw new BadRequestException(`${field} must be a hex colour like #2563eb or #2563eb80`);
+  let h = s.slice(1).toLowerCase();
+  if (h.length === 3 || h.length === 4) h = h.split('').map((c) => c + c).join('');
+  if (h.length === 8 && h.endsWith('ff')) h = h.slice(0, 6); // fully opaque = plain #RRGGBB
+  return '#' + h;
+}
+
+/**
+ * nullable=true (organisation): null/blank clears the value so it inherits the platform default.
+ * nullable=false (platform): the live DB may still carry the v35.2 NOT NULL colour columns, so a reset
+ * writes the default palette instead of null.
+ */
 function stripeData(body: Record<string, any>, data: Record<string, any>, nullable: boolean) {
   if (body.stripeEnabled !== undefined) data.stripeEnabled = body.stripeEnabled === null && nullable ? null : body.stripeEnabled === true;
   const labels: Record<string, string> = { stripeRed: 'Stripe red', stripeNavy: 'Stripe navy', stripeSky: 'Stripe sky', stripeLeaf: 'Stripe leaf' };
   for (const k of STRIPE_KEYS) {
     if (body[k] === undefined) continue;
     const raw = body[k];
-    data[k] = raw === null || raw === '' ? null : normHex(raw, labels[k]);
+    data[k] = raw === null || raw === '' ? (nullable ? null : DEFAULT_STRIPE[k]) : normStripeHex(raw, labels[k]);
   }
 }
 
@@ -221,6 +237,7 @@ export class BrandingService {
       // v36: platform-wide feature toggles + resolved stripe (own colours, else platform default)
       features: featuresFromSettings(settings),
       ...resolveStripe(org, settings),
+      stripePlatformEnabled: !!(settings as any).stripeEnabled,
       stripeOwn: { enabled: (org as any).stripeEnabled ?? null, red: (org as any).stripeRed || null, navy: (org as any).stripeNavy || null, sky: (org as any).stripeSky || null, leaf: (org as any).stripeLeaf || null },
       singleAgency: await this.singleAgencyInfo(),
       profileTemplates: normaliseProfileTemplates((settings as any).profileTemplates),
