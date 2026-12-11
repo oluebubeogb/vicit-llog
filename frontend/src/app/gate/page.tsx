@@ -1149,23 +1149,27 @@ export default function GatePage() {
                     const allowed = (event.particulars || []).filter((x: any) => x.kind === 'ALLOWED');
                     if (!withheld.length && !allowed.length && !shots.length) return null;
                     return <>
-                      {withheld.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{withheld.map((x: any) => {
+                      {withheld.length > 0 && <div className="mt-2 flex flex-col gap-2">{withheld.map((x: any) => {
                         const holdingGateId = event.gateId || event.gate?.id;
                         const holdingGateName = event.gate?.name || 'this gate';
                         const atHoldingGate = holdingGateId === activeGateId;
                         const resolved = !!(x.resolvedAt || x.returnedAt);
+                        const label = `${x.description}${x.quantity > 1 ? ` ×${x.quantity}` : ''}`;
                         return (
-                        <span key={x.id} className={`inline-flex flex-wrap items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${resolved ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
-                          {x.description}{x.quantity > 1 ? ` ×${x.quantity}` : ''}
-                          {resolved ? <span className="uppercase tracking-wide">{(x.resolution || 'returned').toLowerCase()}</span> : atHoldingGate ? (
-                            <span className="flex gap-1">
-                              <button type="button" className="underline" onClick={() => resolveItem(x.id, 'RETURNED')}>Return</button>
-                              <button type="button" className="underline" onClick={() => resolveItem(x.id, 'SEIZED')}>Seize</button>
+                        <div key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                          <span className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${resolved ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
+                            {label}
+                            {resolved ? <span className="uppercase tracking-wide">{(x.resolution || 'returned').toLowerCase()}</span> : !atHoldingGate ? (
+                              <span className="font-medium text-rose-700">Held at {holdingGateName}</span>
+                            ) : null}
+                          </span>
+                          {!resolved && atHoldingGate && (
+                            <span className="inline-flex shrink-0 items-center gap-2">
+                              <button type="button" className="btn-success shrink-0 whitespace-nowrap !px-3 !py-1.5 text-[11px]" data-testid="withheld-return" aria-label={`Return ${label}`} onClick={() => resolveItem(x.id, 'RETURNED')}>Return</button>
+                              <button type="button" className="btn-danger shrink-0 whitespace-nowrap !px-3 !py-1.5 text-[11px]" data-testid="withheld-seize" aria-label={`Seize ${label}`} onClick={() => resolveItem(x.id, 'SEIZED')}>Seize</button>
                             </span>
-                          ) : (
-                            <span className="font-medium text-rose-700">Held at {holdingGateName}</span>
                           )}
-                        </span>
+                        </div>
                         );
                       })}</div>}
                       {allowed.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{allowed.map((x: any) => <span key={x.id} className="chip !bg-emerald-50 !text-emerald-800">{x.description}</span>)}</div>}
